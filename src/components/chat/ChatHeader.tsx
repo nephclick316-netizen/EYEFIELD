@@ -1,12 +1,13 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { Sparkles } from "lucide-react";
+import { Sparkles, Phone, Video } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import MessageSearch from "./MessageSearch";
 import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
+import { useCalls } from "@/context/CallContext";
 
 interface ChatHeaderProps {
   selectedChat: any;
@@ -17,6 +18,7 @@ interface ChatHeaderProps {
 
 const ChatHeader: React.FC<ChatHeaderProps> = ({ selectedChat, messages, onBack, onJumpToMessage }) => {
   const navigate = useNavigate();
+  const { startCall } = useCalls();
   const [displayName, setDisplayName] = useState(selectedChat.name);
 
   useEffect(() => {
@@ -80,6 +82,28 @@ const ChatHeader: React.FC<ChatHeaderProps> = ({ selectedChat, messages, onBack,
             <Sparkles size={14} />
             Pricing
           </Button>
+        )}
+        {!selectedChat.isBot && selectedChat.otherUserId && (
+          <>
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={() => startCall(selectedChat.otherUserId, 'voice')}
+              className="w-9 h-9 rounded-xl hover:bg-accent/10 hover:text-accent transition-colors text-muted-foreground"
+              title="Voice Call"
+            >
+              <Phone size={18} />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={() => startCall(selectedChat.otherUserId, 'video')}
+              className="w-9 h-9 rounded-xl hover:bg-accent/10 hover:text-accent transition-colors text-muted-foreground"
+              title="Video Call"
+            >
+              <Video size={18} />
+            </Button>
+          </>
         )}
         {!selectedChat.isBot && <MessageSearch messages={messages} onJumpToMessage={onJumpToMessage} />}
       </div>

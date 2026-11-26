@@ -461,6 +461,7 @@ const Pricing = () => {
           </div>
           <Button
             variant="outline"
+            onClick={() => navigate("/contact")}
             className="h-20 px-16 rounded-[2rem] font-black text-xl border-white/20 hover:bg-white/10 text-white transition-all hover:scale-105 active:scale-95"
           >
             Contact Sales

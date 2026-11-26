@@ -19,6 +19,7 @@ const ProductReviews: React.FC<ProductReviewsProps> = ({ productId }) => {
   const [userRating, setUserRating] = useState(0);
   const [reviewText, setReviewText] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [showAllReviews, setShowAllReviews] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
 
   const fetchReviews = async () => {
@@ -110,7 +111,15 @@ const ProductReviews: React.FC<ProductReviewsProps> = ({ productId }) => {
             {totalReviews}
           </span>
         </div>
-        <Button variant="ghost" className="text-accent font-bold text-xs">View All</Button>
+        {reviews.length > 3 && (
+          <Button 
+            variant="ghost" 
+            onClick={() => setShowAllReviews(!showAllReviews)}
+            className="text-accent font-bold text-xs hover:bg-accent/10"
+          >
+            {showAllReviews ? "Show Less" : `View All (${reviews.length})`}
+          </Button>
+        )}
       </div>
 
       <div className="p-6 bg-accent/5 rounded-[2.5rem] border border-accent/10 space-y-4">
@@ -149,7 +158,7 @@ const ProductReviews: React.FC<ProductReviewsProps> = ({ productId }) => {
 
       <div className="space-y-4">
         {reviews.length > 0 ? (
-          reviews.map((review) => (
+          (showAllReviews ? reviews : reviews.slice(0, 3)).map((review) => (
             <div key={review.id} className="p-4 bg-white dark:bg-secondary/20 rounded-3xl border border-gray-100 dark:border-white/5 space-y-3">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">

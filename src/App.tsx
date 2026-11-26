@@ -32,6 +32,10 @@ import Booking from "./pages/Booking";
 import AccountDeletion from "./pages/AccountDeletion";
 import Cascadea from "./pages/Cascadea";
 import Calls from "./pages/Calls";
+import ForgotPassword from "./pages/ForgotPassword";
+import PromotionCollection from "./pages/PromotionCollection";
+import JoinEyeFieldTester from "./pages/JoinEyeFieldTester";
+import { VisitTracker } from "./components/VisitTracker";
 import ConnectingCallOverlay from "./components/calls/ConnectingCallOverlay";
 import ActiveCallOverlay from "./components/calls/ActiveCallOverlay";
 
@@ -63,6 +67,9 @@ const AppRoutes = () => {
   return (
     <Routes>
       <Route path="/login" element={<Auth />} />
+      <Route path="/forgot-password" element={<ForgotPassword />} />
+      <Route path="/joineyefieldtester" element={<JoinEyeFieldTester />} />
+      <Route path="/promotions/:id" element={<PromotionCollection />} />
       <Route path="/terms" element={<TermsOfService />} />
       <Route path="/policy" element={<PrivacyPolicy />} />
       <Route path="/privacy" element={<PrivacyPolicy />} />
@@ -102,6 +109,7 @@ const App = () => (
     <LanguageProvider>
       <ThemeProvider>
         <UserProvider>
+          <VisitTracker />
           <CallProvider>
             <NotificationProvider>
               <DataPrefetcher>

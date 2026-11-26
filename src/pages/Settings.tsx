@@ -14,7 +14,9 @@ import { supabase } from "@/lib/supabase";
 import { useNavigate, useLocation } from "react-router-dom";
 import { toast } from "sonner";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { useTheme } from "@/context/ThemeContext";
+import { useTheme, ACCENT_PALETTES } from "@/context/ThemeContext";
+import { isAdminEmail } from "@/lib/adminAccess";
+import { CURRENCY_OPTIONS, getSelectedCurrency, setSelectedCurrency } from "@/lib/currency";
 import { useLanguage } from "@/context/LanguageContext";
 import { useNotifications } from "@/context/NotificationProvider";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
@@ -26,7 +28,9 @@ import BlockedListDialog from "@/components/settings/BlockedListDialog";
 
 const Settings = () => {
   const { user, setUser } = useUser();
-  const { theme, toggleTheme } = useTheme();
+  const { theme, toggleTheme, accentPalette, setAccentPalette } = useTheme();
+  const [selectedCurr, setSelectedCurr] = useState(getSelectedCurrency());
+  const isAdmin = isAdminEmail(user?.email);
   const { language, setLanguage, t } = useLanguage();
   const { isSubscribed, requestPermission } = useNotifications();
   const navigate = useNavigate();
@@ -38,6 +42,7 @@ const Settings = () => {
   const [isVerifyingPassword, setIsVerifyingPassword] = useState(false);
 
   const [activeSheet, setActiveSheet] = useState<string | null>(null);
+  const [aiHelpQuery, setAiHelpQuery] = useState("");
 
   // Handle deep linking to specific settings
   useEffect(() => {
@@ -257,6 +262,84 @@ const Settings = () => {
             </div>
           </div>
 
+          {/* Accent Color Palette & Currency Sync */}
+          <div className="space-y-4">
+            <h2 className="text-[10px] font-black text-muted-foreground uppercase tracking-[0.2em] ml-4">
+              Appearance & Currency
+            </h2>
+            <div className="bg-card rounded-[28px] border border-border p-6 space-y-5 shadow-sm">
+              <div className="space-y-2">
+                <p className="font-bold text-sm">App Accent Palette</p>
+                <div className="flex flex-wrap gap-2.5">
+                  {ACCENT_PALETTES.map((pal) => {
+                    const active = accentPalette === pal.id;
+                    return (
+                      <button
+                        key={pal.id}
+                        type="button"
+                        onClick={() => {
+                          setAccentPalette(pal.id);
+                          toast.success(`Accent switched to ${pal.label}`);
+                        }}
+                        className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-full border text-xs font-bold transition-all ${
+                          active ? "border-primary bg-primary/10 text-primary" : "border-border bg-background text-foreground"
+                        }`}
+                      >
+                        <span className="w-4 h-4 rounded-full border border-black/15" style={{ backgroundColor: pal.hex }} />
+                        <span>{pal.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <div className="flex items-center justify-between gap-4 pt-2 border-t border-border">
+                <div>
+                  <p className="font-bold text-sm">Display Currency</p>
+                  <p className="text-xs text-muted-foreground">Synced across Cascadea cards & product details</p>
+                </div>
+                <select
+                  value={selectedCurr}
+                  onChange={(e) => {
+                    setSelectedCurr(e.target.value);
+                    setSelectedCurrency(e.target.value);
+                    toast.success(`Currency set to ${e.target.value}`);
+                  }}
+                  className="h-10 px-3 rounded-xl bg-background border border-input text-xs font-bold"
+                >
+                  {CURRENCY_OPTIONS.map((c) => (
+                    <option key={c.code} value={c.code}>
+                      {c.flag} {c.code} — {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          </div>
+
+          {/* Strictly Admin-Only Dashboard Link */}
+          {isAdmin && (
+            <div className="space-y-3">
+              <h2 className="text-[10px] font-black text-primary uppercase tracking-[0.2em] ml-4">
+                Admin
+              </h2>
+              <button
+                onClick={() => navigate("/admin")}
+                className="w-full flex items-center justify-between p-5 rounded-[24px] bg-primary/10 border border-primary/25 hover:bg-primary/15 transition-colors"
+              >
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-primary text-primary-foreground flex items-center justify-center">
+                    <Shield size={20} />
+                  </div>
+                  <div className="text-left">
+                    <p className="font-black text-primary">Admin Dashboard</p>
+                    <p className="text-xs text-muted-foreground">Badges, ≥1m Visits, Multi-Product Promos & OpenRouter API</p>
+                  </div>
+                </div>
+                <ChevronRight size={18} className="text-primary" />
+              </button>
+            </div>
+          )}
+
           <div className="pt-4 space-y-3">
             <Button 
               variant="ghost" 
@@ -401,9 +484,21 @@ const Settings = () => {
                       </div>
                       <Textarea 
                         placeholder="How can I help you today?" 
+                        value={aiHelpQuery}
+                        onChange={(e) => setAiHelpQuery(e.target.value)}
                         className="min-h-[100px] bg-background/50 border-none rounded-2xl resize-none font-medium"
                       />
-                      <Button className="w-full h-12 rounded-xl font-black bg-accent text-white hover:bg-accent/90">
+                      <Button 
+                        onClick={() => {
+                          if (aiHelpQuery.trim()) {
+                            navigate(`/endocard?q=${encodeURIComponent(aiHelpQuery.trim())}`);
+                          } else {
+                            navigate("/endocard");
+                          }
+                          setActiveSheet(null);
+                        }}
+                        className="w-full h-12 rounded-xl font-black bg-accent text-white hover:bg-accent/90"
+                      >
                         Send Message
                       </Button>
                     </div>
@@ -412,11 +507,22 @@ const Settings = () => {
                   <div className="space-y-4">
                     <h3 className="text-[10px] font-black text-muted-foreground uppercase tracking-[0.2em] ml-4">Contact Us</h3>
                     <div className="grid grid-cols-2 gap-3">
-                      <Button variant="outline" className="h-24 rounded-3xl flex-col gap-2 border-white/10 hover:bg-white/5">
+                      <Button 
+                        variant="outline" 
+                        onClick={() => window.location.href = "mailto:eyefieldholybusiness@gmail.com?subject=Support%20Request"}
+                        className="h-24 rounded-3xl flex-col gap-2 border-white/10 hover:bg-white/5"
+                      >
                         <Mail size={24} className="text-accent" />
                         <span className="font-bold text-xs">Email Support</span>
                       </Button>
-                      <Button variant="outline" className="h-24 rounded-3xl flex-col gap-2 border-white/10 hover:bg-white/5">
+                      <Button 
+                        variant="outline" 
+                        onClick={() => {
+                          navigate("/chat");
+                          setActiveSheet(null);
+                        }}
+                        className="h-24 rounded-3xl flex-col gap-2 border-white/10 hover:bg-white/5"
+                      >
                         <MessageSquare size={24} className="text-accent" />
                         <span className="font-bold text-xs">Live Chat</span>
                       </Button>

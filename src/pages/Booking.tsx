@@ -63,6 +63,7 @@ const Booking = () => {
   const [date, setDate] = useState<Date | undefined>(new Date());
   const [selectedTable, setSelectedTable] = useState<string | null>(null);
   const [selectedMenu, setSelectedMenu] = useState<string[]>([]);
+  const [travelClass, setTravelClass] = useState("Economy");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const categoryData = useMemo(() => 
@@ -261,7 +262,17 @@ const Booking = () => {
                     </div>
                     <div className="grid grid-cols-2 gap-4">
                       {['Economy', 'Business', 'First Class', 'Premium'].map((cls) => (
-                        <Button key={cls} variant="outline" className="h-16 rounded-2xl font-black text-lg border-2 hover:border-sky-500 hover:bg-sky-50">
+                        <Button 
+                          key={cls} 
+                          type="button"
+                          variant="outline" 
+                          onClick={() => setTravelClass(cls)}
+                          className={`h-16 rounded-2xl font-black text-lg border-2 transition-all ${
+                            travelClass === cls 
+                              ? 'border-sky-500 bg-sky-500/10 text-sky-500' 
+                              : 'hover:border-sky-500 hover:bg-sky-50 dark:hover:bg-sky-950/20'
+                          }`}
+                        >
                           {cls}
                         </Button>
                       ))}
