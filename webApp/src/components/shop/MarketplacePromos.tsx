@@ -2,6 +2,7 @@
 
 import React from "react";
 import { Button } from "@/components/ui/button";
+import { useNavigate } from "react-router-dom";
 import {
   Carousel,
   CarouselContent,
@@ -15,6 +16,7 @@ interface MarketplacePromosProps {
 }
 
 const MarketplacePromos: React.FC<MarketplacePromosProps> = ({ promos }) => {
+  const navigate = useNavigate();
   if (promos.length === 0) return null;
 
   return (
@@ -40,7 +42,17 @@ const MarketplacePromos: React.FC<MarketplacePromosProps> = ({ promos }) => {
               <div className="relative z-10 h-full p-8 sm:p-10 md:p-16 flex flex-col justify-center text-white max-w-[90%] sm:max-w-[80%] md:max-w-[60%]">
                 <h5 className="text-lg sm:text-xl md:text-2xl font-black tracking-tight drop-shadow-lg leading-tight">{promo.title}</h5>
                 <p className="text-white/90 text-sm sm:text-base md:text-lg font-bold drop-shadow-md mt-1 sm:mt-2">{promo.subtitle}</p>
-                <Button className="mt-4 sm:mt-8 w-fit h-10 sm:h-12 rounded-full bg-white text-black hover:bg-accent hover:text-white transition-all font-black text-xs sm:text-sm px-6 sm:px-10 shadow-xl">
+                <Button 
+                  onClick={() => {
+                    const productsEl = document.getElementById("marketplace-products");
+                    if (productsEl) {
+                      productsEl.scrollIntoView({ behavior: "smooth" });
+                    } else {
+                      navigate("/shop");
+                    }
+                  }}
+                  className="mt-4 sm:mt-8 w-fit h-10 sm:h-12 rounded-full bg-white text-black hover:bg-accent hover:text-white transition-all font-black text-xs sm:text-sm px-6 sm:px-10 shadow-xl"
+                >
                   SHOP NOW
                 </Button>
               </div>

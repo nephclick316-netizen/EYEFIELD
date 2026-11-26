@@ -22,6 +22,8 @@ import cafe.adriel.voyager.navigator.currentOrThrow
 import com.nephclick.eyefield.Supabase
 import com.nephclick.eyefield.models.Business
 import com.nephclick.eyefield.models.Profile
+import com.nephclick.eyefield.models.displayName
+import com.nephclick.eyefield.ui.components.UserAvatar
 import com.nephclick.eyefield.utils.byteArrayToImageBitmap
 import com.nephclick.eyefield.utils.cropImage
 import com.nephclick.eyefield.utils.rememberGalleryLauncher
@@ -89,8 +91,17 @@ class EditProfileScreen(private val initialProfile: Profile, private val initial
 
         // Media
         var avatarBytes by remember { mutableStateOf<ByteArray?>(null) }
+        var selectedAvatarPreset by remember {
+            mutableStateOf(if (initialProfile.avatarUrl?.startsWith("preset://") == true) initialProfile.avatarUrl else null)
+        }
+        var showAvatarPresetSheet by remember { mutableStateOf(false) }
         var pendingCropAvatarBytes by remember { mutableStateOf<ByteArray?>(null) }
-        val avatarPickerLauncher = rememberGalleryLauncher { bytes -> pendingCropAvatarBytes = bytes }
+        val avatarPickerLauncher = rememberGalleryLauncher { bytes ->
+            if (bytes != null) {
+                selectedAvatarPreset = null
+                pendingCropAvatarBytes = bytes
+            }
+        }
 
         var bannerBytes by remember { mutableStateOf<ByteArray?>(null) }
         var pendingCropBannerBytes by remember { mutableStateOf<ByteArray?>(null) }
@@ -126,7 +137,10 @@ class EditProfileScreen(private val initialProfile: Profile, private val initial
                         Spacer(modifier = Modifier.height(24.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                             TextButton(onClick = { pendingCropAvatarBytes = null }) { Text(stringResource(Res.string.cancel), color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                            Button(onClick = { avatarBytes = cropImage(pendingCropAvatarBytes!!, offsetX, offsetY, scale, viewportSize) ?: pendingCropAvatarBytes; pendingCropAvatarBytes = null }) { Text(stringResource(Res.string.crop_and_save)) }
+                            Button(onClick = {
+                                avatarBytes = pendingCropAvatarBytes?.let { cropImage(it, offsetX, offsetY, scale, viewportSize) } ?: pendingCropAvatarBytes
+                                pendingCropAvatarBytes = null
+                            }) { Text(stringResource(Res.string.crop_and_save)) }
                         }
                     }
                 }
@@ -159,7 +173,10 @@ class EditProfileScreen(private val initialProfile: Profile, private val initial
                         Spacer(modifier = Modifier.height(24.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                             TextButton(onClick = { pendingCropBannerBytes = null }) { Text(stringResource(Res.string.cancel), color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                            Button(onClick = { bannerBytes = cropImage(pendingCropBannerBytes!!, offsetX, offsetY, scale, viewportWidth) ?: pendingCropBannerBytes; pendingCropBannerBytes = null }) { Text(stringResource(Res.string.crop_and_save)) }
+                            Button(onClick = {
+                                bannerBytes = pendingCropBannerBytes?.let { cropImage(it, offsetX, offsetY, scale, viewportWidth) } ?: pendingCropBannerBytes
+                                pendingCropBannerBytes = null
+                            }) { Text(stringResource(Res.string.crop_and_save)) }
                         }
                     }
                 }
@@ -195,7 +212,7 @@ class EditProfileScreen(private val initialProfile: Profile, private val initial
                                             } else initialProfile.bannerUrl
                                         }
 
-                                        val finalAvatarUrl = avatarDeferred.await()
+                                        val finalAvatarUrl = if (selectedAvatarPreset != null) selectedAvatarPreset else avatarDeferred.await()
                                         val finalBannerUrl = bannerDeferred.await()
 
                                         val isCompleted = fullName.isNotBlank() && phoneNumber.isNotBlank() && businessName.isNotBlank()
@@ -264,8 +281,12 @@ class EditProfileScreen(private val initialProfile: Profile, private val initial
                             contentAlignment = Alignment.Center
                         ) {
                             if (bannerBytes != null) {
-                                val bannerBitmap = remember(bannerBytes) { byteArrayToImageBitmap(bannerBytes!!) }
-                                Image(bitmap = bannerBitmap!!, contentDescription = stringResource(Res.string.banner), modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                                val bannerBitmap = remember(bannerBytes) { bannerBytes?.let { byteArrayToImageBitmap(it) } }
+                                if (bannerBitmap != null) {
+                                    Image(bitmap = bannerBitmap, contentDescription = stringResource(Res.string.banner), modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                                } else {
+                                    Text(stringResource(Res.string.tap_to_change_banner), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                             } else if (initialProfile.bannerUrl != null) {
                                 SubcomposeAsyncImage(
                                     model = initialProfile.bannerUrl!!,
@@ -282,33 +303,39 @@ class EditProfileScreen(private val initialProfile: Profile, private val initial
                             }
                         }
 
-                        // Avatar Edit
+                        // Avatar Edit + Choose Avatar Button
                         Box(
-                            modifier = Modifier.align(Alignment.BottomStart).padding(start = 24.dp).size(100.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondary).border(4.dp, MaterialTheme.colorScheme.background, CircleShape).clickable { avatarPickerLauncher() },
+                            modifier = Modifier.align(Alignment.BottomStart).padding(start = 24.dp).size(100.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surface).border(4.dp, MaterialTheme.colorScheme.background, CircleShape).clickable { avatarPickerLauncher() },
                             contentAlignment = Alignment.Center
                         ) {
                             if (avatarBytes != null) {
-                                val avatarBitmap = remember(avatarBytes) { byteArrayToImageBitmap(avatarBytes!!) }
-                                Image(bitmap = avatarBitmap!!, contentDescription = stringResource(Res.string.avatar), modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                            } else if (initialProfile.avatarUrl != null) {
-                                SubcomposeAsyncImage(
-                                    model = initialProfile.avatarUrl!!,
-                                    contentDescription = stringResource(Res.string.profile),
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize(),
-                                    loading = { CircularProgressIndicator(modifier = Modifier.align(Alignment.Center).size(24.dp)) },
-                                    error = {
-                                        Image(
-                                            painter = painterResource(Res.drawable.user),
-                                            contentDescription = stringResource(Res.string.profile),
-                                            modifier = Modifier.size(60.dp),
-                                            colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.onBackground)
-                                        )
-                                    }
-                                )
+                                val avatarBitmap = remember(avatarBytes) { avatarBytes?.let { byteArrayToImageBitmap(it) } }
+                                if (avatarBitmap != null) {
+                                    Image(bitmap = avatarBitmap, contentDescription = stringResource(Res.string.avatar), modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                                } else {
+                                    UserAvatar(avatarUrl = selectedAvatarPreset ?: initialProfile.avatarUrl, name = initialProfile.displayName(), size = 100.dp)
+                                }
                             } else {
-                                Text(stringResource(Res.string.tap), color = MaterialTheme.colorScheme.onSecondary)
+                                UserAvatar(avatarUrl = selectedAvatarPreset ?: initialProfile.avatarUrl, name = initialProfile.displayName(), size = 100.dp)
                             }
+                        }
+                        OutlinedButton(
+                            onClick = { showAvatarPresetSheet = true },
+                            shape = RoundedCornerShape(18.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                            modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 6.dp)
+                        ) {
+                            Text(stringResource(Res.string.choose_avatar), style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                        }
+                        if (showAvatarPresetSheet) {
+                            com.nephclick.eyefield.ui.components.AvatarPickerBottomSheet(
+                                selectedPresetId = selectedAvatarPreset,
+                                onSelect = { presetId ->
+                                    selectedAvatarPreset = presetId
+                                    avatarBytes = null
+                                },
+                                onDismiss = { showAvatarPresetSheet = false }
+                            )
                         }
                     }
                     Spacer(modifier = Modifier.height(24.dp))

@@ -38,6 +38,7 @@ const Settings = () => {
   const [isVerifyingPassword, setIsVerifyingPassword] = useState(false);
 
   const [activeSheet, setActiveSheet] = useState<string | null>(null);
+  const [aiHelpQuery, setAiHelpQuery] = useState("");
 
   // Handle deep linking to specific settings
   useEffect(() => {
@@ -401,9 +402,21 @@ const Settings = () => {
                       </div>
                       <Textarea 
                         placeholder="How can I help you today?" 
+                        value={aiHelpQuery}
+                        onChange={(e) => setAiHelpQuery(e.target.value)}
                         className="min-h-[100px] bg-background/50 border-none rounded-2xl resize-none font-medium"
                       />
-                      <Button className="w-full h-12 rounded-xl font-black bg-accent text-white hover:bg-accent/90">
+                      <Button 
+                        onClick={() => {
+                          if (aiHelpQuery.trim()) {
+                            navigate(`/endocard?q=${encodeURIComponent(aiHelpQuery.trim())}`);
+                          } else {
+                            navigate("/endocard");
+                          }
+                          setActiveSheet(null);
+                        }}
+                        className="w-full h-12 rounded-xl font-black bg-accent text-white hover:bg-accent/90"
+                      >
                         Send Message
                       </Button>
                     </div>
@@ -412,11 +425,22 @@ const Settings = () => {
                   <div className="space-y-4">
                     <h3 className="text-[10px] font-black text-muted-foreground uppercase tracking-[0.2em] ml-4">Contact Us</h3>
                     <div className="grid grid-cols-2 gap-3">
-                      <Button variant="outline" className="h-24 rounded-3xl flex-col gap-2 border-white/10 hover:bg-white/5">
+                      <Button 
+                        variant="outline" 
+                        onClick={() => window.location.href = "mailto:eyefieldholybusiness@gmail.com?subject=Support%20Request"}
+                        className="h-24 rounded-3xl flex-col gap-2 border-white/10 hover:bg-white/5"
+                      >
                         <Mail size={24} className="text-accent" />
                         <span className="font-bold text-xs">Email Support</span>
                       </Button>
-                      <Button variant="outline" className="h-24 rounded-3xl flex-col gap-2 border-white/10 hover:bg-white/5">
+                      <Button 
+                        variant="outline" 
+                        onClick={() => {
+                          navigate("/chat");
+                          setActiveSheet(null);
+                        }}
+                        className="h-24 rounded-3xl flex-col gap-2 border-white/10 hover:bg-white/5"
+                      >
                         <MessageSquare size={24} className="text-accent" />
                         <span className="font-bold text-xs">Live Chat</span>
                       </Button>

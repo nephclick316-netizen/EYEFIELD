@@ -95,7 +95,11 @@ class SettingsScreen(
                     SettingsItem(
                         title = stringResource(Res.string.phone_number),
                         subtitle = profile?.phoneNumber ?: stringResource(Res.string.no_phone_number_set),
-                        onClick = { /* TODO: Open edit phone screen */ }
+                        onClick = { 
+                            if (profile != null) {
+                                navigator.push(EditProfileScreen(profile, business))
+                            }
+                        }
                     )
                     SettingsSwitchItem(title = stringResource(Res.string.public_phone_number), subtitle = stringResource(Res.string.show_phone_number_on_profile), checked = isPublicNumber, onCheckedChange = { isPublicNumber = it })
                     Spacer(modifier = Modifier.height(24.dp))
@@ -135,28 +139,84 @@ class SettingsScreen(
                             GlobalState.isDarkMode.value = it 
                         }
                     )
-                    Box {
-                        val displaySelectedLanguage = if (selectedLanguage == "French") stringResource(Res.string.lang_fr) else stringResource(Res.string.lang_en)
-                        SettingsItem(title = stringResource(Res.string.language), subtitle = displaySelectedLanguage, onClick = { showLanguageDropdown = true })
-                        DropdownMenu(
-                            expanded = showLanguageDropdown,
-                            onDismissRequest = { showLanguageDropdown = false }
+                    // Accent Color Palette Picker
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 10.dp)
+                    ) {
+                        Text(
+                            text = stringResource(Res.string.accent_color_palette),
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        val selectedPaletteId = GlobalState.accentPaletteId.value
+                        val isFr = GlobalState.currentLanguage.value.startsWith("fr")
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            languages.forEach { lang ->
-                                val displayLanguage = if (lang == "French") stringResource(Res.string.lang_fr) else stringResource(Res.string.lang_en)
-                                DropdownMenuItem(
-                                    text = { Text(displayLanguage) },
-                                    onClick = {
-                                        selectedLanguage = lang
-                                        val langCode = if (lang == "French") "fr" else "en"
-                                        languageSettings.saveLanguage(langCode)
-                                        showLanguageDropdown = false
-                                        // Restart Activity to apply locale change immediately
-                                        // Activity recreation not supported on iOS
+                            com.nephclick.eyefield.theme.AppAccentPalettes.forEach { palette ->
+                                val isSelected = palette.id == selectedPaletteId
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clickable {
+                                            GlobalState.accentPaletteId.value = palette.id
+                                            com.nephclick.eyefield.utils.PersistentCache.saveString("app_accent_palette", palette.id)
+                                        }
+                                ) {
+                                    Surface(
+                                        shape = androidx.compose.foundation.shape.CircleShape,
+                                        color = palette.previewColor,
+                                        border = if (isSelected) androidx.compose.foundation.BorderStroke(2.5.dp, MaterialTheme.colorScheme.onBackground) else null,
+                                        modifier = Modifier.size(34.dp)
+                                    ) {
+                                        if (isSelected) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = com.nephclick.eyefield.ui.components.AppIcons.SingleCheck,
+                                                    contentDescription = null,
+                                                    tint = androidx.compose.ui.graphics.Color.White,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
                                     }
-                                )
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = (if (isFr) palette.labelFr else palette.labelEn).substringBefore(" "),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
                             }
                         }
+                    }
+                    val langEnLabel = stringResource(Res.string.lang_en)
+                    val langFrLabel = stringResource(Res.string.lang_fr)
+                    val displaySelectedLanguage = if (selectedLanguage == "French") langFrLabel else langEnLabel
+                    SettingsItem(
+                        title = stringResource(Res.string.language),
+                        subtitle = displaySelectedLanguage,
+                        onClick = { showLanguageDropdown = true }
+                    )
+                    if (showLanguageDropdown) {
+                        com.nephclick.eyefield.ui.components.IosSlidingPicker(
+                            title = stringResource(Res.string.language),
+                            items = languages,
+                            selectedItem = selectedLanguage,
+                            itemLabel = { lang -> if (lang == "French") langFrLabel else langEnLabel },
+                            onItemSelected = { lang ->
+                                selectedLanguage = lang
+                                val langCode = if (lang == "French") "fr" else "en"
+                                languageSettings.saveLanguage(langCode)
+                            },
+                            onDismissRequest = { showLanguageDropdown = false }
+                        )
                     }
                     Spacer(modifier = Modifier.height(24.dp))
                 }
@@ -181,15 +241,22 @@ class SettingsScreen(
                     SettingsItem(title = stringResource(Res.string.questions_and_answers), onClick = { 
                         navigator.push(FAQScreen()) 
                     })
-                    SettingsItem(title = stringResource(Res.string.confidentiality_agreement), onClick = { /* TODO */ })
+                    SettingsItem(title = stringResource(Res.string.confidentiality_agreement), onClick = { 
+                        navigator.push(PrivacyPolicyScreen()) 
+                    })
                     Spacer(modifier = Modifier.height(24.dp))
                 }
 
-                // Section: Admin
-                item { SectionHeader(stringResource(Res.string.admin)) }
-                item {
-                    SettingsItem(title = stringResource(Res.string.admin_dashboard), onClick = { navigator.push(com.nephclick.eyefield.ui.admin.AdminDashboardScreen()) })
-                    Spacer(modifier = Modifier.height(24.dp))
+                // Section: Admin (strictly visible to verified admins only)
+                val currentEmail = Supabase.client.auth.currentSessionOrNull()?.user?.email?.lowercase()
+                    ?: profile?.email?.lowercase() ?: ""
+                val isAdminUser = com.nephclick.eyefield.utils.AdminAccess.isAdminEmail(currentEmail)
+                if (isAdminUser) {
+                    item { SectionHeader(stringResource(Res.string.admin)) }
+                    item {
+                        SettingsItem(title = stringResource(Res.string.admin_dashboard), onClick = { navigator.push(com.nephclick.eyefield.ui.admin.AdminDashboardScreen()) })
+                        Spacer(modifier = Modifier.height(24.dp))
+                    }
                 }
 
                 // Section: Security & Account Management

@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { toast } from "sonner";
 
 interface MapExplorerProps {
   trigger: React.ReactNode;
@@ -150,11 +151,24 @@ const MapExplorer: React.FC<MapExplorerProps> = ({ trigger }) => {
                             {place.address} • {place.distance}
                           </p>
                           <div className="flex gap-2 mt-3">
-                            <Button size="sm" variant="ghost" className="h-7 rounded-lg px-2 text-[10px] font-bold gap-1 hover:bg-accent/10 hover:text-accent">
+                            <Button 
+                              size="sm" 
+                              variant="ghost" 
+                              onClick={() => {
+                                toast.success(`Calling ${place.name}...`);
+                                window.location.href = "tel:+1234567890";
+                              }}
+                              className="h-7 rounded-lg px-2 text-[10px] font-bold gap-1 hover:bg-accent/10 hover:text-accent"
+                            >
                               <Phone size={10} />
                               Call
                             </Button>
-                            <Button size="sm" variant="ghost" className="h-7 rounded-lg px-2 text-[10px] font-bold gap-1 hover:bg-accent/10 hover:text-accent">
+                            <Button 
+                              size="sm" 
+                              variant="ghost" 
+                              onClick={() => toast.info(`${place.name} is Open today: 9:00 AM - 10:00 PM`)}
+                              className="h-7 rounded-lg px-2 text-[10px] font-bold gap-1 hover:bg-accent/10 hover:text-accent"
+                            >
                               <Clock size={10} />
                               Hours
                             </Button>

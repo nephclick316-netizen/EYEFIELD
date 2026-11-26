@@ -1,32 +1,40 @@
 package com.nephclick.eyefield.ui.home
 
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import cafe.adriel.voyager.core.screen.Screen
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
-import eyefield.sharedui.generated.resources.Res
-import eyefield.sharedui.generated.resources.marketing
-import eyefield.sharedui.generated.resources.*
-import org.jetbrains.compose.resources.stringResource
-import org.jetbrains.compose.resources.painterResource
-import kotlinx.coroutines.launch
 import com.nephclick.eyefield.Supabase
-import io.github.jan.supabase.auth.auth
 import com.nephclick.eyefield.models.KopeCompany
 import com.nephclick.eyefield.models.KopeIndividual
+import com.nephclick.eyefield.theme.KopeHeroEnd
+import com.nephclick.eyefield.theme.KopeHeroMid
+import com.nephclick.eyefield.theme.KopeHeroStart
+import com.nephclick.eyefield.theme.KopePromoBg
+import com.nephclick.eyefield.ui.components.AppIcons
+import com.nephclick.eyefield.ui.components.IosSlidingPicker
+import eyefield.sharedui.generated.resources.*
+import io.github.jan.supabase.auth.auth
+import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.stringResource
 
 class KopeScreen : Screen {
     @OptIn(ExperimentalMaterial3Api::class)
@@ -34,130 +42,256 @@ class KopeScreen : Screen {
     override fun Content() {
         val navigator = LocalNavigator.currentOrThrow
         val coroutineScope = rememberCoroutineScope()
-        
+        val isDark = com.nephclick.eyefield.utils.GlobalState.isDarkMode.value ?: androidx.compose.foundation.isSystemInDarkTheme()
+
         var selectedTabIndex by remember { mutableStateOf(0) } // 0: Company, 1: Individual
         val tabs = listOf(
-            org.jetbrains.compose.resources.stringResource(Res.string.kope_company),
-            org.jetbrains.compose.resources.stringResource(Res.string.kope_individual)
+            stringResource(Res.string.kope_company),
+            stringResource(Res.string.kope_individual)
         )
-        
+
         var businessName by remember { mutableStateOf("") }
-        var email by remember { mutableStateOf("") }
+        var email by remember { mutableStateOf(Supabase.client.auth.currentSessionOrNull()?.user?.email ?: "") }
         var phoneNumber by remember { mutableStateOf("") }
-        
-        // Country / Phone code
-        val countries = listOf("Uganda (+256)", "Kenya (+254)", "Tanzania (+255)", "Rwanda (+250)", "USA (+1)", "UK (+44)", "Germany (+49)", "France (+33)")
+
+        val countries = com.nephclick.eyefield.utils.CountriesData.allCountriesWithFlags
         var selectedCountry by remember { mutableStateOf("") }
         var showCountryDropdown by remember { mutableStateOf(false) }
-        
-        // Goal
-        val goals = listOf("Getting more clients", "Get more visible on social media", "Company Branding", "Custom Goal")
+
+        val goals = listOf(
+            "Getting more clients",
+            "Get more visible on social media",
+            "Company Branding",
+            "Custom Goal"
+        )
         var selectedGoal by remember { mutableStateOf("") }
         var showGoalDropdown by remember { mutableStateOf(false) }
         var customGoal by remember { mutableStateOf("") }
 
-        // Local theme override for Orange accent
-        val kopeColorScheme = MaterialTheme.colorScheme.copy(
-            primary = Color(0xFFFF9800),
-            onPrimary = Color.White,
-            secondary = Color(0xFFFFB74D)
-        )
+        var isSubmitting by remember { mutableStateOf(false) }
+        var errorMessage by remember { mutableStateOf<String?>(null) }
+        var showEyeFieldOneDialog by remember { mutableStateOf(false) }
+        var showWaitlistSuccessDialog by remember { mutableStateOf(false) }
 
-        MaterialTheme(colorScheme = kopeColorScheme) {
-            Scaffold(
-                topBar = {
-                    CenterAlignedTopAppBar(
-                        title = { Text("KOPE", fontWeight = FontWeight.Bold) },
-                        navigationIcon = {
-                            TextButton(onClick = { navigator.pop() }) { Text(stringResource(Res.string.back)) }
-                        }
-                    )
-                }
-            ) { paddingValues ->
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(paddingValues)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    // Hero Section
-                    Box(modifier = Modifier.fillMaxWidth().height(200.dp)) {
-                        Image(
-                            painter = painterResource(Res.drawable.marketing),
-                            contentDescription = "Marketing Hero",
-                            modifier = Modifier.fillMaxSize(),
-                            contentScale = ContentScale.Crop
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            topBar = {
+                CenterAlignedTopAppBar(
+                    title = {
+                        Text(
+                            "KOPE",
+                            fontWeight = FontWeight.Black,
+                            color = MaterialTheme.colorScheme.onBackground
                         )
-                        Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.5f)))
-                        Column(
-                            modifier = Modifier.fillMaxSize().padding(16.dp),
-                            verticalArrangement = Arrangement.Center,
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Text("KOPE", style = MaterialTheme.typography.displayMedium.copy(fontWeight = FontWeight.Black), color = Color.White)
-                            Spacer(Modifier.height(8.dp))
-                            Text(
-                                stringResource(Res.string.kope_hero_desc),
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = Color.White,
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                            )
+                    },
+                    navigationIcon = {
+                        TextButton(onClick = { navigator.pop() }) {
+                            Text(stringResource(Res.string.back), color = MaterialTheme.colorScheme.primary)
                         }
-                    }
-
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                        TabRow(selectedTabIndex = selectedTabIndex) {
-                            tabs.forEachIndexed { index, title ->
-                                Tab(
-                                    selected = selectedTabIndex == index,
-                                    onClick = { selectedTabIndex = index },
-                                    text = { Text(title) }
+                    },
+                    colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.background
+                    )
+                )
+            }
+        ) { paddingValues ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(paddingValues)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                // Hero Card — Reference Image 4 lavender-to-amber gradient design language
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(28.dp))
+                        .background(
+                            Brush.linearGradient(
+                                colors = if (isDark) {
+                                    listOf(Color(0xFF2B2344), Color(0xFF232B2E), Color(0xFF3E351A))
+                                } else {
+                                    listOf(KopeHeroStart, KopeHeroMid, KopeHeroEnd)
+                                }
+                            )
+                        )
+                        .padding(20.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (isDark) Color.White.copy(alpha = 0.12f) else Color.White,
+                                modifier = Modifier.size(44.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = AppIcons.Money,
+                                        contentDescription = "EyeField KOPE",
+                                        tint = if (isDark) Color(0xFFF4EE8A) else Color(0xFF141A14),
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column {
+                                Text(
+                                    text = "EyeField KOPE",
+                                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black),
+                                    color = if (isDark) Color.White else Color(0xFF141A14)
+                                )
+                                Text(
+                                    text = stringResource(Res.string.kope_hero_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (isDark) Color.White.copy(alpha = 0.8f) else Color(0xFF2B312B)
                                 )
                             }
                         }
+                    }
+                }
 
+                // EyeField One Featured Promo Card — Reference Image 4 pastel promo banner
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = if (isDark) Color(0xFF262A22) else KopePromoBg,
+                    border = BorderStroke(
+                        1.dp,
+                        if (isDark) Color(0xFFF4EE8A).copy(alpha = 0.25f) else Color(0xFFEBD38C)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showEyeFieldOneDialog = true }
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(18.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(Res.string.eyefield_one_badge),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = if (isDark) Color(0xFFF4EE8A) else Color(0xFF6B4F00)
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = stringResource(Res.string.eyefield_one_title),
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Black),
+                                color = if (isDark) Color.White else Color(0xFF141A14)
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = stringResource(Res.string.eyefield_one_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (isDark) Color.White.copy(alpha = 0.72f) else Color(0xFF423B26)
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Button(
+                            onClick = { showEyeFieldOneDialog = true },
+                            shape = RoundedCornerShape(20.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (isDark) Color(0xFFF4EE8A) else Color(0xFF141A14),
+                                contentColor = if (isDark) Color(0xFF141A14) else Color.White
+                            ),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
+                        ) {
+                            Text(
+                                text = stringResource(Res.string.eyefield_one_button),
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                            )
+                        }
+                    }
+                }
+
+                // Segmented Pill Tabs — Reference Image 4 style
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        tabs.forEachIndexed { index, title ->
+                            val selected = selectedTabIndex == index
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
+                                shadowElevation = if (selected) 2.dp else 0.dp,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { selectedTabIndex = index }
+                            ) {
+                                Text(
+                                    text = title,
+                                    modifier = Modifier.padding(vertical = 12.dp),
+                                    textAlign = TextAlign.Center,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (errorMessage != null) {
+                    Text(
+                        text = errorMessage!!,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+
+                // Form Card
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
                         OutlinedTextField(
                             value = businessName,
                             onValueChange = { businessName = it },
                             label = { Text(if (selectedTabIndex == 0) stringResource(Res.string.company_name) else stringResource(Res.string.your_name)) },
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp)
+                            shape = RoundedCornerShape(14.dp),
+                            singleLine = true
                         )
 
-                        if (selectedTabIndex == 0) {
-                            // Company Form specific fields
-                            ExposedDropdownMenuBox(
-                                expanded = showCountryDropdown,
-                                onExpandedChange = { showCountryDropdown = it }
-                            ) {
-                                OutlinedTextField(
-                                    value = selectedCountry,
-                                    onValueChange = {},
-                                    readOnly = true,
-                                    label = { Text(stringResource(Res.string.country)) },
-                                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = showCountryDropdown) },
-                                    modifier = Modifier.menuAnchor().fillMaxWidth(),
-                                    shape = RoundedCornerShape(12.dp)
-                                )
-                                ExposedDropdownMenu(
-                                    expanded = showCountryDropdown,
-                                    onDismissRequest = { showCountryDropdown = false }
-                                ) {
-                                    countries.forEach { country ->
-                                        DropdownMenuItem(
-                                            text = { Text(country) },
-                                            onClick = {
-                                                selectedCountry = country
-                                                // Extract dial code automatically
-                                                val code = country.substringAfter("(").substringBefore(")")
-                                                phoneNumber = code + " "
-                                                showCountryDropdown = false
-                                            }
-                                        )
-                                    }
-                                }
-                            }
+                        // Country Selector (iOS Sliding Picker)
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            OutlinedTextField(
+                                value = selectedCountry,
+                                onValueChange = {},
+                                readOnly = true,
+                                enabled = false,
+                                label = { Text(stringResource(Res.string.country)) },
+                                trailingIcon = {
+                                    Icon(
+                                        imageVector = AppIcons.ChevronDown,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    disabledTextColor = MaterialTheme.colorScheme.onSurface,
+                                    disabledBorderColor = MaterialTheme.colorScheme.outline,
+                                    disabledLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    disabledTrailingIconColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                ),
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(14.dp)
+                            )
+                            Box(modifier = Modifier.matchParentSize().clickable { showCountryDropdown = true })
                         }
 
                         OutlinedTextField(
@@ -165,7 +299,8 @@ class KopeScreen : Screen {
                             onValueChange = { phoneNumber = it },
                             label = { Text(stringResource(Res.string.phone_number)) },
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp)
+                            shape = RoundedCornerShape(14.dp),
+                            singleLine = true
                         )
 
                         OutlinedTextField(
@@ -173,95 +308,267 @@ class KopeScreen : Screen {
                             onValueChange = { email = it },
                             label = { Text(stringResource(Res.string.email)) },
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp)
+                            shape = RoundedCornerShape(14.dp),
+                            singleLine = true
                         )
 
                         if (selectedTabIndex == 0) {
-                            ExposedDropdownMenuBox(
-                                expanded = showGoalDropdown,
-                                onExpandedChange = { showGoalDropdown = it }
-                            ) {
+                            Box(modifier = Modifier.fillMaxWidth()) {
                                 OutlinedTextField(
                                     value = selectedGoal,
                                     onValueChange = {},
                                     readOnly = true,
+                                    enabled = false,
                                     label = { Text(stringResource(Res.string.campaign_goal)) },
-                                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = showGoalDropdown) },
-                                    modifier = Modifier.menuAnchor().fillMaxWidth(),
-                                    shape = RoundedCornerShape(12.dp)
-                                )
-                                ExposedDropdownMenu(
-                                    expanded = showGoalDropdown,
-                                    onDismissRequest = { showGoalDropdown = false }
-                                ) {
-                                    goals.forEach { goal ->
-                                        DropdownMenuItem(
-                                            text = { Text(goal) },
-                                            onClick = {
-                                                selectedGoal = goal
-                                                showGoalDropdown = false
-                                            }
+                                    trailingIcon = {
+                                        Icon(
+                                            imageVector = AppIcons.ChevronDown,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
                                         )
-                                    }
-                                }
+                                    },
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        disabledTextColor = MaterialTheme.colorScheme.onSurface,
+                                        disabledBorderColor = MaterialTheme.colorScheme.outline,
+                                        disabledLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        disabledTrailingIconColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                    ),
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(14.dp)
+                                )
+                                Box(modifier = Modifier.matchParentSize().clickable { showGoalDropdown = true })
                             }
-                            
+
                             if (selectedGoal == "Custom Goal") {
                                 OutlinedTextField(
                                     value = customGoal,
                                     onValueChange = { if (it.length <= 150) customGoal = it },
                                     label = { Text(stringResource(Res.string.describe_custom_goal)) },
                                     modifier = Modifier.fillMaxWidth().height(100.dp),
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                     maxLines = 4
                                 )
-                                Text("${customGoal.length}/150", style = MaterialTheme.typography.bodySmall, modifier = Modifier.align(Alignment.End))
+                                Text(
+                                    "${customGoal.length}/150",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.align(Alignment.End)
+                                )
                             }
                         } else {
-                            // Individual goal
                             OutlinedTextField(
                                 value = customGoal,
                                 onValueChange = { customGoal = it },
                                 label = { Text(stringResource(Res.string.what_is_campaign_goal)) },
-                                modifier = Modifier.fillMaxWidth().height(120.dp),
+                                modifier = Modifier.fillMaxWidth().height(110.dp),
                                 maxLines = 5,
-                                shape = RoundedCornerShape(12.dp)
+                                shape = RoundedCornerShape(14.dp)
                             )
                         }
 
+                        val fillRequiredMsg = stringResource(Res.string.error_fill_all_fields)
                         Button(
-                            onClick = { 
+                            onClick = {
+                                if (businessName.isBlank() || email.isBlank()) {
+                                    errorMessage = fillRequiredMsg
+                                    return@Button
+                                }
                                 coroutineScope.launch {
-                                    if (selectedTabIndex == 0) {
-                                        val company = KopeCompany(
-                                            userId = Supabase.client.auth.currentSessionOrNull()?.user?.id ?: throw Exception("Not logged in"), // replace with auth
-                                            companyName = businessName,
-                                            country = selectedCountry,
-                                            description = if (selectedGoal == "Custom Goal") customGoal else selectedGoal
-                                        )
-                                        Supabase.saveKopeCompany(company)
-                                    } else {
-                                        val individual = KopeIndividual(
-                                            userId = Supabase.client.auth.currentSessionOrNull()?.user?.id ?: throw Exception("Not logged in"), // replace with auth
-                                            fullName = businessName,
-                                            country = selectedCountry,
-                                            description = customGoal
-                                        )
-                                        Supabase.saveKopeIndividual(individual)
+                                    isSubmitting = true
+                                    errorMessage = null
+                                    try {
+                                        val uid = Supabase.client.auth.currentSessionOrNull()?.user?.id ?: "guest"
+                                        val goalText = if (selectedTabIndex == 0) {
+                                            if (selectedGoal == "Custom Goal") customGoal else selectedGoal
+                                        } else {
+                                            customGoal
+                                        }
+                                        // Include contact info so Admin Dashboard has complete applicant details
+                                        val richDescription = buildString {
+                                            if (goalText.isNotBlank()) append(goalText)
+                                            if (email.isNotBlank()) append(" | Email: $email")
+                                            if (phoneNumber.isNotBlank()) append(" | Phone: $phoneNumber")
+                                        }
+                                        if (selectedTabIndex == 0) {
+                                            Supabase.saveKopeCompany(
+                                                KopeCompany(
+                                                    userId = uid,
+                                                    companyName = businessName.trim(),
+                                                    country = selectedCountry.ifBlank { "Not specified" },
+                                                    description = richDescription
+                                                )
+                                            )
+                                        } else {
+                                            Supabase.saveKopeIndividual(
+                                                KopeIndividual(
+                                                    userId = uid,
+                                                    fullName = businessName.trim(),
+                                                    country = selectedCountry.ifBlank { "Not specified" },
+                                                    description = richDescription
+                                                )
+                                            )
+                                        }
+                                        showWaitlistSuccessDialog = true
+                                    } catch (e: Exception) {
+                                        errorMessage = e.message ?: "Submission failed"
+                                    } finally {
+                                        isSubmitting = false
                                     }
-                                    navigator.pop()
                                 }
                             },
-                            modifier = Modifier.fillMaxWidth().height(48.dp).padding(top = 16.dp),
-                            shape = RoundedCornerShape(24.dp)
+                            enabled = !isSubmitting,
+                            modifier = Modifier.fillMaxWidth().height(54.dp),
+                            shape = RoundedCornerShape(24.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            )
                         ) {
-                            Text(stringResource(Res.string.submit_request))
+                            if (isSubmitting) {
+                                CircularProgressIndicator(
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            } else {
+                                Text(
+                                    stringResource(Res.string.submit_request),
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp
+                                )
+                            }
                         }
-                        
-                        Spacer(modifier = Modifier.height(32.dp))
                     }
                 }
+
+                Spacer(modifier = Modifier.height(32.dp))
             }
+        }
+
+        if (showCountryDropdown) {
+            IosSlidingPicker(
+                title = stringResource(Res.string.country),
+                items = countries,
+                selectedItem = selectedCountry,
+                searchable = true,
+                searchPlaceholder = "Search 195 countries or dial code...",
+                onItemSelected = { country ->
+                    selectedCountry = country
+                    val code = country.substringAfter("(").substringBefore(")")
+                    if (phoneNumber.isBlank() || phoneNumber.startsWith("+")) {
+                        phoneNumber = "$code "
+                    }
+                },
+                onDismissRequest = { showCountryDropdown = false }
+            )
+        }
+
+        if (showGoalDropdown) {
+            IosSlidingPicker(
+                title = stringResource(Res.string.campaign_goal),
+                items = goals,
+                selectedItem = selectedGoal,
+                onItemSelected = { selectedGoal = it },
+                onDismissRequest = { showGoalDropdown = false }
+            )
+        }
+
+        // EyeField One — Coming Soon Dialog
+        if (showEyeFieldOneDialog) {
+            AlertDialog(
+                onDismissRequest = { showEyeFieldOneDialog = false },
+                containerColor = MaterialTheme.colorScheme.surface,
+                icon = {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = AppIcons.Money,
+                                contentDescription = "EyeField One",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                    }
+                },
+                title = {
+                    Text(
+                        text = stringResource(Res.string.eyefield_one_coming_soon_title),
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center
+                    )
+                },
+                text = {
+                    Text(
+                        text = stringResource(Res.string.eyefield_one_coming_soon_body),
+                        textAlign = TextAlign.Center,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = { showEyeFieldOneDialog = false },
+                        shape = RoundedCornerShape(20.dp)
+                    ) {
+                        Text(stringResource(Res.string.ok))
+                    }
+                }
+            )
+        }
+
+        // KOPE Waitlist Confirmation Dialog
+        if (showWaitlistSuccessDialog) {
+            AlertDialog(
+                onDismissRequest = {
+                    showWaitlistSuccessDialog = false
+                    navigator.pop()
+                },
+                containerColor = MaterialTheme.colorScheme.surface,
+                icon = {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color(0xFF10B981).copy(alpha = 0.15f),
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = AppIcons.CheckCircle,
+                                contentDescription = null,
+                                tint = Color(0xFF10B981),
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
+                    }
+                },
+                title = {
+                    Text(
+                        text = stringResource(Res.string.kope_waitlist_title),
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center
+                    )
+                },
+                text = {
+                    Text(
+                        text = stringResource(Res.string.kope_waitlist_body),
+                        textAlign = TextAlign.Center,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            showWaitlistSuccessDialog = false
+                            navigator.pop()
+                        },
+                        shape = RoundedCornerShape(20.dp)
+                    ) {
+                        Text(stringResource(Res.string.ok))
+                    }
+                }
+            )
         }
     }
 }

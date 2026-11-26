@@ -1,10 +1,12 @@
 package com.nephclick.eyefield.ui
 
 import android.app.KeyguardManager
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -20,7 +22,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -31,45 +32,118 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nephclick.eyefield.MainActivity
 import com.nephclick.eyefield.services.IncomingCallService
+import com.nephclick.eyefield.utils.CallIntentBridge
+import com.nephclick.eyefield.utils.IncomingCallData
+import com.nephclick.eyefield.utils.NotificationHelper
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class IncomingCallActivity : ComponentActivity() {
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
+    private var activityWakeLock: PowerManager.WakeLock? = null
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-            setShowWhenLocked(true)
-            setTurnScreenOn(true)
-            val keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
-            keyguardManager.requestDismissKeyguard(this, null)
-        } else {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        applyLockScreenAndWakeFlags()
+        super.onCreate(savedInstanceState)
+        renderFromIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        applyLockScreenAndWakeFlags()
+        renderFromIntent(intent)
+    }
+
+    private fun applyLockScreenAndWakeFlags() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                setShowWhenLocked(true)
+                setTurnScreenOn(true)
+            }
             @Suppress("DEPRECATION")
             window.addFlags(
                 WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
-                WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
-                WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD
+                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
+                    WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
+                    WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD
             )
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            if (activityWakeLock?.isHeld == true) {
+                activityWakeLock?.release()
+            }
+            @Suppress("DEPRECATION")
+            activityWakeLock = pm.newWakeLock(
+                PowerManager.FULL_WAKE_LOCK or
+                    PowerManager.ACQUIRE_CAUSES_WAKEUP or
+                    PowerManager.ON_AFTER_RELEASE,
+                "eyefield:incoming_call_activity_wake"
+            ).apply {
+                acquire(45_000L)
+            }
+        } catch (t: Throwable) {
+            android.util.Log.w("IncomingCallActivity", "Wake flag setup error: ${t.message}")
         }
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
 
-        val callerName = intent.getStringExtra(IncomingCallService.EXTRA_CALLER_NAME) ?: "Unknown Caller"
-        val roomName = intent.getStringExtra(IncomingCallService.EXTRA_ROOM_NAME)
-        val callerId = intent.getStringExtra(IncomingCallService.EXTRA_CALLER_ID)
-        val isVideoCall = intent.getBooleanExtra(IncomingCallService.EXTRA_IS_VIDEO_CALL, false)
-        val callLogId = intent.getStringExtra(IncomingCallService.EXTRA_CALL_LOG_ID)
+    private fun renderFromIntent(currentIntent: Intent?) {
+        val callerName = currentIntent?.getStringExtra(IncomingCallService.EXTRA_CALLER_NAME) ?: "Incoming Call"
+        val roomName = currentIntent?.getStringExtra(IncomingCallService.EXTRA_ROOM_NAME) ?: ""
+        val callerId = currentIntent?.getStringExtra(IncomingCallService.EXTRA_CALLER_ID) ?: ""
+        val isVideoCall = currentIntent?.getBooleanExtra(IncomingCallService.EXTRA_IS_VIDEO_CALL, false) ?: false
+        val callLogId = currentIntent?.getStringExtra(IncomingCallService.EXTRA_CALL_LOG_ID) ?: ""
 
         setContent {
+            // Monitor call status so if caller hangs up, lockscreen UI closes automatically
+            LaunchedEffect(callLogId) {
+                var elapsedMs = 0L
+                while (elapsedMs < 55_000L) {
+                    delay(1000L)
+                    elapsedMs += 1000L
+                    if (callLogId.isNotBlank()) {
+                        try {
+                            val updated = com.nephclick.eyefield.Supabase.fetchCallLogById(callLogId)
+                            if (updated != null && updated.callStatus in listOf("missed", "ended", "declined")) {
+                                dismissNotificationAndService()
+                                finish()
+                                break
+                            }
+                        } catch (_: Throwable) {}
+                    }
+                }
+            }
+
             MaterialTheme {
                 IncomingCallScreen(
                     callerName = callerName,
                     isVideoCall = isVideoCall,
                     onAccept = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                            try {
+                                val keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+                                keyguardManager.requestDismissKeyguard(this@IncomingCallActivity, null)
+                            } catch (_: Throwable) {}
+                        }
+
+                        if (roomName.isNotEmpty() && callerId.isNotEmpty()) {
+                            CallIntentBridge.triggerIncomingCall(
+                                IncomingCallData(
+                                    callerId = callerId,
+                                    roomName = roomName,
+                                    isVideoCall = isVideoCall,
+                                    callLogId = callLogId,
+                                    autoAccept = true
+                                )
+                            )
+                        }
+
                         val acceptIntent = Intent(this@IncomingCallActivity, MainActivity::class.java).apply {
-                            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                                Intent.FLAG_ACTIVITY_CLEAR_TOP
                             putExtra("is_incoming_call", true)
                             putExtra("room_name", roomName)
                             putExtra("caller_id", callerId)
@@ -78,11 +152,11 @@ class IncomingCallActivity : ComponentActivity() {
                             putExtra("accepted_from_notification", true)
                         }
                         startActivity(acceptIntent)
-                        stopService(Intent(this@IncomingCallActivity, IncomingCallService::class.java))
+                        dismissNotificationAndService()
                         finish()
                     },
                     onDecline = {
-                        if (!callLogId.isNullOrBlank()) {
+                        if (callLogId.isNotBlank()) {
                             @OptIn(DelicateCoroutinesApi::class)
                             GlobalScope.launch(Dispatchers.IO) {
                                 try {
@@ -95,12 +169,32 @@ class IncomingCallActivity : ComponentActivity() {
                                 }
                             }
                         }
-                        stopService(Intent(this@IncomingCallActivity, IncomingCallService::class.java))
+                        dismissNotificationAndService()
                         finish()
                     }
                 )
             }
         }
+    }
+
+    private fun dismissNotificationAndService() {
+        try {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.cancel(NotificationHelper.CALL_NOTIFICATION_ID)
+        } catch (_: Throwable) {}
+        try {
+            stopService(Intent(this, IncomingCallService::class.java))
+        } catch (_: Throwable) {}
+    }
+
+    override fun onDestroy() {
+        try {
+            if (activityWakeLock?.isHeld == true) {
+                activityWakeLock?.release()
+            }
+            activityWakeLock = null
+        } catch (_: Throwable) {}
+        super.onDestroy()
     }
 }
 

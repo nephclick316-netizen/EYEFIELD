@@ -9,12 +9,21 @@ import {
   Share2, 
   MoreHorizontal,
   ExternalLink,
-  MapPin
+  MapPin,
+  Copy,
+  Flag
 } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { formatDistanceToNow } from "date-fns";
 import { cn } from "@/lib/utils";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { toast } from "sonner";
 
 interface EchoCardProps {
   post: any;
@@ -69,9 +78,32 @@ const EchoCard: React.FC<EchoCardProps> = ({ post, onLike, onReply, onEcho, onSh
                 </div>
               )}
             </div>
-            <Button variant="ghost" size="icon" className="h-8 w-8 rounded-xl text-gray-400">
-              <MoreHorizontal size={18} />
-            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="icon" className="h-8 w-8 rounded-xl text-gray-400 hover:text-accent">
+                  <MoreHorizontal size={18} />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="rounded-2xl p-1.5 min-w-[140px]">
+                <DropdownMenuItem 
+                  className="rounded-xl font-bold text-xs gap-2 cursor-pointer"
+                  onClick={() => {
+                    navigator.clipboard.writeText(`${window.location.origin}/echo?id=${post.id}`);
+                    toast.success("Link copied to clipboard!");
+                  }}
+                >
+                  <Copy size={14} />
+                  Copy Link
+                </DropdownMenuItem>
+                <DropdownMenuItem 
+                  className="rounded-xl font-bold text-xs gap-2 text-red-500 hover:text-red-600 focus:text-red-600 cursor-pointer"
+                  onClick={() => toast.info("Echo reported to moderation team")}
+                >
+                  <Flag size={14} />
+                  Report
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
 
           {post.content && (

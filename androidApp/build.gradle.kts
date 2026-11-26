@@ -59,8 +59,8 @@ android {
         applicationId = "com.nephclick.eyefield"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        versionCode = 18
-        versionName = "1.0.18"
+        versionCode = 30
+        versionName = "1.0.30"
     }
     packaging {
         resources {
@@ -105,4 +105,11 @@ tasks.register<Zip>("packageReleaseNativeDebugSymbols") {
 tasks.matching { it.name == "bundleRelease" }.configureEach {
     finalizedBy("packageReleaseNativeDebugSymbols")
 }
+
+configurations.all {
+    resolutionStrategy {
+        force("org.jetbrains.kotlinx:kotlinx-datetime:0.6.2")
+    }
+}
+
 

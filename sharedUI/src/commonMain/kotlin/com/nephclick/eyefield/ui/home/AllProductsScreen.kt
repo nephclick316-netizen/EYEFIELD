@@ -44,6 +44,7 @@ class AllProductsScreen : Screen {
         
         var selectedCurrency by remember { mutableStateOf("UGX") }
         var showCurrencyDropdown by remember { mutableStateOf(false) }
+        var selectedCategory by remember { mutableStateOf<String?>(null) }
         val currencies = listOf("UGX", "KES", "TZS", "USD", "EUR", "GBP", "JPY", "CDF", "RWF")
         val currencyFlags = mapOf(
             "UGX" to "🇺🇬", "KES" to "🇰🇪", "TZS" to "🇹🇿", "USD" to "🇺🇸",
@@ -211,8 +212,10 @@ class AllProductsScreen : Screen {
                 ) {
                     categories.forEach { cat ->
                         FilterChip(
-                            selected = false,
-                            onClick = {},
+                            selected = selectedCategory == cat,
+                            onClick = {
+                                selectedCategory = if (selectedCategory == cat) null else cat
+                            },
                             label = { Text(cat) }
                         )
                     }
@@ -223,9 +226,17 @@ class AllProductsScreen : Screen {
                 Text(stringResource(Res.string.new_cascadea), style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold))
                 Spacer(Modifier.height(16.dp))
                 
-                val displayProducts = allProducts.take(8)
+                val filteredProducts = if (selectedCategory.isNullOrBlank()) allProducts else allProducts.filter { 
+                    val mainCat = it.mainCategory
+                    val subCat = it.subCategory
+                    val cat = selectedCategory!!
+                    (mainCat != null && mainCat.contains(cat, ignoreCase = true)) || 
+                    (subCat != null && subCat.contains(cat, ignoreCase = true)) ||
+                    it.name.contains(cat, ignoreCase = true) 
+                }
+                val displayProducts = filteredProducts.take(8)
                 LazyVerticalGrid(
-                    columns = GridCells.Fixed(2),
+                    columns = GridCells.Adaptive(minSize = 150.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                     modifier = Modifier.heightIn(max = 1000.dp),
@@ -252,7 +263,7 @@ class AllProductsScreen : Screen {
 
                 val featuredProducts = allProducts.sortedByDescending { it.likesCount }.take(8)
                 LazyVerticalGrid(
-                    columns = GridCells.Fixed(2),
+                    columns = GridCells.Adaptive(minSize = 150.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                     modifier = Modifier.heightIn(max = 1000.dp),

@@ -1,6 +1,9 @@
 package com.nephclick.eyefield.ui.calls
 
+import androidx.compose.foundation.BorderStroke
+import com.nephclick.eyefield.ui.components.UserAvatar
 import androidx.compose.animation.core.*
+import com.nephclick.eyefield.ui.adaptive.rememberAdaptive
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -25,6 +28,7 @@ import cafe.adriel.voyager.core.screen.Screen
 import cafe.adriel.voyager.navigator.LocalNavigator
 import coil3.compose.AsyncImage
 import com.nephclick.eyefield.models.Profile
+import com.nephclick.eyefield.models.displayName
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -37,7 +41,8 @@ class CallScreen(
     val isVideoCall: Boolean,
     val isIncoming: Boolean,
     val existingChannelName: String? = null,
-    val existingCallLogId: String? = null
+    val existingCallLogId: String? = null,
+    val autoAccept: Boolean = false
 ) : Screen {
 
     @Composable
@@ -45,7 +50,15 @@ class CallScreen(
         val navigator = LocalNavigator.current
         val coroutineScope = rememberCoroutineScope()
 
-        var callState by remember { mutableStateOf(if (isIncoming) "ringing" else "calling") }
+        var callState by remember {
+            mutableStateOf(
+                when {
+                    isIncoming && autoAccept -> "accepted"
+                    isIncoming -> "ringing"
+                    else -> "calling"
+                }
+            )
+        }
         var token by remember { mutableStateOf<String?>(null) }
         var appId by remember { mutableStateOf<String?>(null) }
         var roomName by remember { mutableStateOf(existingChannelName ?: "") }
@@ -56,11 +69,37 @@ class CallScreen(
             com.nephclick.eyefield.Supabase.client.auth.currentSessionOrNull()?.user?.id ?: ""
         }
 
+        // Live remote hangup/cancel watcher even after call is accepted/connected
+        LaunchedEffect(currentCallLogId, callState) {
+            val id = currentCallLogId ?: return@LaunchedEffect
+            if (id.isBlank()) return@LaunchedEffect
+            if (callState == "accepted" || callState == "connected") {
+                while (callState == "accepted" || callState == "connected") {
+                    delay(1200)
+                    try {
+                        val latest = com.nephclick.eyefield.Supabase.fetchCallLogById(id)
+                        if (latest != null && (latest.callStatus == "ended" || latest.callStatus == "declined" || latest.callStatus == "missed")) {
+                            callState = "ended"
+                            audioPlayer.stop()
+                            navigator?.pop()
+                            break
+                        }
+                    } catch (_: Exception) {}
+                }
+            }
+        }
+
         DisposableEffect(Unit) {
             onDispose {
                 audioPlayer.stop()
-                // If we exit and it was just calling/ringing, mark it missed/ended
-                if (callState == "calling" || callState == "ringing") {
+                // Always finalize the call log on dispose if it was still calling/ringing/accepted/connected
+                if (callState != "ended") {
+                    val finalStatus = when {
+                        callState == "calling" -> "missed"
+                        callState == "ringing" -> if (isIncoming) "declined" else "missed"
+                        else -> "ended"
+                    }
+                    callState = "ended"
                     currentCallLogId?.let { logId ->
                         @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
                         kotlinx.coroutines.GlobalScope.launch {
@@ -68,7 +107,8 @@ class CallScreen(
                                 com.nephclick.eyefield.Supabase.updateCallLog(
                                     logId,
                                     com.nephclick.eyefield.models.CallLogUpdate(
-                                        callStatus = if (isIncoming) "declined" else "missed"
+                                        callStatus = finalStatus,
+                                        endedAt = com.nephclick.eyefield.models.getIsoTimestamp()
                                     )
                                 )
                             } catch (e: Exception) {
@@ -104,7 +144,7 @@ class CallScreen(
                     currentCallLogId = created.id
                     // Send FCM push to wake receiver's device
                     val callerProfile = com.nephclick.eyefield.Supabase.fetchProfile(currentUserId)
-                    val callerDisplayName = callerProfile?.fullName ?: callerProfile?.username ?: "Someone"
+                    val callerDisplayName = callerProfile?.displayName() ?: "Someone"
                     com.nephclick.eyefield.Supabase.sendCallNotification(
                         receiverId = otherUser.id,
                         callerId = currentUserId,
@@ -114,12 +154,12 @@ class CallScreen(
                         callLogId = created.id
                     )
 
-                    // Poll until accepted, declined, or 60-second timeout
+                    // Poll until accepted, declined, or 60-second timeout (Signal-fast response)
                     var elapsedMs = 0L
                     val timeoutMs = 60_000L
                     while (callState == "calling" || callState == "ringing") {
-                        delay(2000)
-                        elapsedMs += 2000
+                        delay(800)
+                        elapsedMs += 800
                         if (elapsedMs >= timeoutMs) {
                             callState = "ended"
                             audioPlayer.stop()
@@ -186,22 +226,61 @@ class CallScreen(
                         println("ERROR CallScreen: Failed to load channel name: ${e.message}")
                     }
                 }
-                // Play ringing sound
-                audioPlayer.play("soynoviembre_classic_phone_ringtone.mp3", isRingtone = true)
 
-                // Poll while ringing to see if caller cancelled
-                while (callState == "ringing") {
-                    delay(2000)
+                if (autoAccept) {
+                    callState = "accepted"
+                    audioPlayer.stop()
                     currentCallLogId?.let { id ->
-                        try {
-                            val updated = com.nephclick.eyefield.Supabase.fetchCallLogById(id)
-                            if (updated != null && (updated.callStatus == "missed" || updated.callStatus == "ended" || updated.callStatus == "declined")) {
-                                callState = "ended"
-                                audioPlayer.stop()
-                                navigator?.pop()
+                        if (id.isNotBlank()) {
+                            try {
+                                com.nephclick.eyefield.Supabase.updateCallLog(
+                                    id,
+                                    com.nephclick.eyefield.models.CallLogUpdate(
+                                        callStatus = "accepted",
+                                        startedAt = com.nephclick.eyefield.models.getIsoTimestamp()
+                                    )
+                                )
+                            } catch (e: Exception) {
+                                println("ERROR CallScreen: Failed to update accepted status: ${e.message}")
                             }
-                        } catch (e: Exception) {
-                            println("ERROR CallScreen: Receiver poll error: ${e.message}")
+                        }
+                    }
+                    var effectiveRoomName = roomName
+                    if (effectiveRoomName.isBlank()) {
+                        effectiveRoomName = com.nephclick.eyefield.Supabase.generateChannelName(otherUser.id, currentUserId)
+                        roomName = effectiveRoomName
+                    }
+                    for (attempt in 1..3) {
+                        val tk = com.nephclick.eyefield.Supabase.getAgoraToken(effectiveRoomName, currentUserId)
+                        if (tk != null && tk.token.isNotBlank() && tk.appId.isNotBlank()) {
+                            token = tk.token
+                            appId = tk.appId
+                            break
+                        }
+                        delay(600)
+                    }
+                    if (token == null) {
+                        println("ERROR CallScreen: Agora token null or blank for auto-accepted receiver")
+                        callState = "failed"
+                    }
+                } else {
+                    // Play ringing sound
+                    audioPlayer.play("soynoviembre_classic_phone_ringtone.mp3", isRingtone = true)
+
+                    // Poll while ringing to see if caller cancelled (fast 800ms)
+                    while (callState == "ringing") {
+                        delay(800)
+                        currentCallLogId?.let { id ->
+                            try {
+                                val updated = com.nephclick.eyefield.Supabase.fetchCallLogById(id)
+                                if (updated != null && (updated.callStatus == "missed" || updated.callStatus == "ended" || updated.callStatus == "declined")) {
+                                    callState = "ended"
+                                    audioPlayer.stop()
+                                    navigator?.pop()
+                                }
+                            } catch (e: Exception) {
+                                println("ERROR CallScreen: Receiver poll error: ${e.message}")
+                            }
                         }
                     }
                 }
@@ -210,7 +289,7 @@ class CallScreen(
 
         if (token != null && appId != null) {
             // Hand off to the Native Agora UI
-            val otherDisplayName = otherUser.fullName ?: otherUser.username ?: "User"
+            val otherDisplayName = otherUser.displayName()
             NativeCallUI(
                 roomName = roomName,
                 token = token!!,
@@ -228,7 +307,7 @@ class CallScreen(
                                     logId,
                                     com.nephclick.eyefield.models.CallLogUpdate(
                                         callStatus = "ended",
-                                        endedAt = com.nephclick.eyefield.utils.getCurrentTimeMillis().toString()
+                                        endedAt = com.nephclick.eyefield.models.getIsoTimestamp()
                                     )
                                 )
                             } catch (e: Exception) {
@@ -315,7 +394,7 @@ class CallScreen(
                         Spacer(modifier = Modifier.height(24.dp))
 
                         Text(
-                            text = otherUser.fullName ?: otherUser.username ?: stringResource(Res.string.unknown),
+                            text = otherUser.displayName(),
                             fontSize = 28.sp,
                             fontWeight = FontWeight.Bold,
                             color = Color.White
@@ -339,15 +418,22 @@ class CallScreen(
                         )
                     }
 
-                    // Avatar with breathing ringing wave
+                    // Avatar with breathing ringing wave (scales with screen size)
+                    val adaptive = rememberAdaptive()
+                    val avatarFactor = when {
+                        adaptive.isLandscapePhone -> 0.55f
+                        adaptive.isNarrow || adaptive.height < 640.dp -> 0.8f
+                        adaptive.isCompact -> 1f
+                        else -> 1.25f
+                    }
                     Box(
                         contentAlignment = Alignment.Center,
-                        modifier = Modifier.size(220.dp)
+                        modifier = Modifier.size(220.dp * avatarFactor)
                     ) {
                         // Pulsing Wave Ring
                         Box(
                             modifier = Modifier
-                                .size(175.dp)
+                                .size(175.dp * avatarFactor)
                                 .scale(pulseScale)
                                 .clip(CircleShape)
                                 .background(
@@ -357,30 +443,12 @@ class CallScreen(
                         )
 
                         // Avatar
-                        Box(
-                            modifier = Modifier
-                                .size(145.dp)
-                                .clip(CircleShape)
-                                .border(3.5.dp, Color.White.copy(alpha = 0.4f), CircleShape)
-                                .background(Color(0xFF334155)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (!otherUser.avatarUrl.isNullOrEmpty()) {
-                                AsyncImage(
-                                    model = otherUser.avatarUrl,
-                                    contentDescription = stringResource(Res.string.avatar),
-                                    modifier = Modifier.fillMaxSize().clip(CircleShape),
-                                    contentScale = ContentScale.Crop
-                                )
-                            } else {
-                                Text(
-                                    text = (otherUser.username ?: "U").take(1).uppercase(),
-                                    color = Color.White,
-                                    fontSize = 52.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
+                        UserAvatar(
+                            avatarUrl = otherUser.avatarUrl,
+                            name = otherUser.displayName(),
+                            size = 145.dp * avatarFactor,
+                            border = BorderStroke(3.5.dp, Color.White.copy(alpha = 0.4f))
+                        )
                     }
 
                     // Action buttons
@@ -439,13 +507,17 @@ class CallScreen(
                                         coroutineScope.launch {
                                             val id = currentCallLogId
                                             if (id != null) {
-                                                com.nephclick.eyefield.Supabase.updateCallLog(
-                                                    id,
-                                                    com.nephclick.eyefield.models.CallLogUpdate(
-                                                        callStatus = "accepted",
-                                                        startedAt = com.nephclick.eyefield.utils.getCurrentTimeMillis().toString()
+                                                try {
+                                                    com.nephclick.eyefield.Supabase.updateCallLog(
+                                                        id,
+                                                        com.nephclick.eyefield.models.CallLogUpdate(
+                                                            callStatus = "accepted",
+                                                            startedAt = com.nephclick.eyefield.models.getIsoTimestamp()
+                                                        )
                                                     )
-                                                )
+                                                } catch (e: Exception) {
+                                                    println("ERROR CallScreen: updateCallLog accepted failed: ${e.message}")
+                                                }
                                             }
                                             val uid = if (currentUserId.isNotEmpty()) currentUserId else {
                                                 com.nephclick.eyefield.Supabase.client.auth.currentSessionOrNull()?.user?.id ?: ""
@@ -516,7 +588,10 @@ class CallScreen(
                                                 try {
                                                     com.nephclick.eyefield.Supabase.updateCallLog(
                                                         logId,
-                                                        com.nephclick.eyefield.models.CallLogUpdate(callStatus = status)
+                                                        com.nephclick.eyefield.models.CallLogUpdate(
+                                                            callStatus = status,
+                                                            endedAt = com.nephclick.eyefield.models.getIsoTimestamp()
+                                                        )
                                                     )
                                                 } catch (e: Exception) {
                                                     e.printStackTrace()

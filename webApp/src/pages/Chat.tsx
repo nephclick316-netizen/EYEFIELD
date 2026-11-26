@@ -115,6 +115,25 @@ const Chat = () => {
     toast.info(`Reacted with ${emoji}`);
   };
 
+  const handleLocationShare = () => {
+    if ("geolocation" in navigator) {
+      navigator.geolocation.getCurrentPosition(
+        (position) => {
+          const lat = position.coords.latitude;
+          const lng = position.coords.longitude;
+          const mapUrl = `https://www.google.com/maps?q=${lat},${lng}`;
+          handleSendMessage(`📍 Location: ${mapUrl}`, 'text');
+          toast.success("Location shared!");
+        },
+        (error) => {
+          toast.error("Could not retrieve location: " + error.message);
+        }
+      );
+    } else {
+      toast.error("Geolocation is not supported by your browser");
+    }
+  };
+
   return (
     <MainLayout>
       <div className="md:grid md:grid-cols-[350px,1fr] md:gap-8 md:h-[calc(100vh-120px)]">
@@ -156,6 +175,7 @@ const Chat = () => {
         isOpen={isMediaDialogOpen}
         onOpenChange={setIsMediaDialogOpen}
         onMediaSelect={handleMediaSelect}
+        onLocationShare={handleLocationShare}
       />
 
       <MediaStudio 

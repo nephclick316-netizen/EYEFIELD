@@ -73,6 +73,35 @@ const ActiveCallOverlay = () => {
         return () => clearInterval(interval);
     }, [isConnected]);
 
+    // Keep screen awake during active call on web/mobile browsers
+    useEffect(() => {
+        let wakeLockSentinel: any = null;
+        const requestWakeLock = async () => {
+            if ('wakeLock' in navigator) {
+                try {
+                    wakeLockSentinel = await (navigator as any).wakeLock.request('screen');
+                } catch (e) {
+                    console.warn("Screen Wake Lock not supported or rejected:", e);
+                }
+            }
+        };
+        requestWakeLock();
+
+        const handleVisibilityChange = () => {
+            if (document.visibilityState === 'visible') {
+                requestWakeLock();
+            }
+        };
+        document.addEventListener('visibilitychange', handleVisibilityChange);
+
+        return () => {
+            document.removeEventListener('visibilitychange', handleVisibilityChange);
+            if (wakeLockSentinel) {
+                wakeLockSentinel.release().catch(() => {});
+            }
+        };
+    }, []);
+
     // Agora Lifecycle management
     useEffect(() => {
         if (!credentials || !activeCall || !user) return;
@@ -141,14 +170,7 @@ const ActiveCallOverlay = () => {
 
         initAgora();
 
-        // 30 seconds limit timeout
-        const callLimitTimeout = setTimeout(() => {
-            toast.info("Call ended (30-second limit reached)");
-            endCall();
-        }, 30000);
-
         return () => {
-            clearTimeout(callLimitTimeout);
             // Cleanup on destroy
             const cleanup = async () => {
                 localAudioRef.current?.close();

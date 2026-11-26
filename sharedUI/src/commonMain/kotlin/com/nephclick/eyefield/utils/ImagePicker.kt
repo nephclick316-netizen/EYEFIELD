@@ -23,14 +23,39 @@ expect fun rememberVideoGalleryLauncher(onVideoPicked: (ByteArray?, String?) -> 
 expect fun rememberDocumentPickerLauncher(onDocumentPicked: (ByteArray?, String?, String?) -> Unit): () -> Unit
 
 @Composable
+expect fun rememberAudioPickerLauncher(onAudioPicked: (ByteArray?, String?, String?) -> Unit): () -> Unit
+
+@Composable
+expect fun rememberLocationPickerLauncher(onLocationPicked: (Double?, Double?, String?) -> Unit): () -> Unit
+
+expect fun openLocationInMaps(context: Any?, lat: Double, lng: Double, label: String)
+
+@Composable
 expect fun rememberAudioPermissionLauncher(onGranted: () -> Unit, onDenied: () -> Unit): () -> Unit
+
+@Composable
+expect fun rememberHasAudioPermission(): Boolean
 
 @Composable
 expect fun rememberOpenDocumentWithChooser(): (String, String) -> Unit
 
+expect fun applyImageAdjustments(
+    bytes: ByteArray,
+    brightness: Float = 0f,
+    contrast: Float = 1f,
+    saturation: Float = 1f,
+    cropAspect: Float? = null,
+    warmth: Float = 0f,
+    hue: Float = 0f,
+    vignette: Float = 0f,
+    skinSmooth: Float = 0f,
+    presetId: String = "original"
+): ByteArray
+
 expect class AudioRecorder() {
     fun startRecording()
     fun stopRecording(onResult: (ByteArray?) -> Unit)
+    fun getMaxAmplitude(): Int
 }
 
 expect class AudioPlayer() {

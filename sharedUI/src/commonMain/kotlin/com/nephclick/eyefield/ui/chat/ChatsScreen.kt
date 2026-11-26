@@ -1,6 +1,8 @@
 package com.nephclick.eyefield.ui.chat
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -12,6 +14,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.text.font.FontWeight
@@ -21,6 +25,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.window.Dialog
 import cafe.adriel.voyager.core.screen.Screen
 import cafe.adriel.voyager.navigator.LocalNavigator
+import com.nephclick.eyefield.ui.components.UserAvatar
 import androidx.compose.foundation.Image
 import coil3.compose.AsyncImage
 import androidx.compose.ui.layout.ContentScale
@@ -99,10 +104,23 @@ class ChatsScreen : Screen {
         val scope = rememberCoroutineScope()
         
         val screenModel = rememberScreenModel { ChatsScreenModel() }
-        val chatRooms by screenModel.chatRooms.collectAsState()
+        val rawChatRooms by screenModel.chatRooms.collectAsState()
         val isLoading by screenModel.isLoading.collectAsState()
         
         var showNewChatPopup by remember { mutableStateOf(false) }
+        var longPressedRoom by remember { mutableStateOf<Pair<com.nephclick.eyefield.models.ChatRoom, Profile>?>(null) }
+        var pinnedRoomIds by remember {
+            val raw = PersistentCache.getString("pinned_chat_rooms") ?: ""
+            mutableStateOf(raw.split(",").filter { it.isNotBlank() }.toSet())
+        }
+        var deletedRoomIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+        val chatRooms = remember(rawChatRooms, pinnedRoomIds, deletedRoomIds) {
+            rawChatRooms
+                .filter { it.id !in deletedRoomIds }
+                .sortedByDescending { it.id in pinnedRoomIds }
+        }
+        val platformContext = com.nephclick.eyefield.ui.home.LocalPlatformContext()
+        val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
 
         val session = Supabase.client.auth.currentSessionOrNull()
         val currentUserId = session?.user?.id ?: ""
@@ -144,45 +162,63 @@ class ChatsScreen : Screen {
                         overflow = TextOverflow.Ellipsis
                     )
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        // ENDOCARD
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        // ENDOCARD — matches Light/Dark UI design language
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Box(
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                shadowElevation = 1.dp,
                                 modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(Color(0xFF3B1D5F))
-                                    .clickable { navigator?.push(AiScreen()) },
-                                contentAlignment = Alignment.Center
+                                    .size(44.dp)
+                                    .clickable { navigator?.push(AiScreen()) }
                             ) {
-                                Image(
-                                    painterResource(Res.drawable.ai_robot), 
-                                    contentDescription = "Endocard",
-                                    modifier = Modifier.size(24.dp),
-                                    colorFilter = ColorFilter.tint(Color(0xFFD34DF6))
-                                )
+                                Box(contentAlignment = Alignment.Center) {
+                                    Image(
+                                        painterResource(Res.drawable.ai_robot), 
+                                        contentDescription = "Endocard",
+                                        modifier = Modifier.size(22.dp),
+                                        colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.primary)
+                                    )
+                                }
                             }
                             Spacer(modifier = Modifier.height(4.dp))
-                            Text("ENDOCARD", color = Color(0xFFFF9800), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                "ENDOCARD",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
 
-                        // BOOK (text-only, no icon)
+                        // BOOK — matches Light/Dark UI design language
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Box(
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                shadowElevation = 1.dp,
                                 modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(Color(0xFF1B1D29))
-                                    .clickable { navigator?.push(BookScreen()) },
-                                contentAlignment = Alignment.Center
+                                    .size(44.dp)
+                                    .clickable { navigator?.push(BookScreen()) }
                             ) {
-                                Text(
-                                    "📖",
-                                    fontSize = 22.sp
-                                )
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = com.nephclick.eyefield.ui.components.AppIcons.BookOpen,
+                                        contentDescription = "Book",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(21.dp)
+                                    )
+                                }
                             }
                             Spacer(modifier = Modifier.height(4.dp))
-                            Text("BOOK", color = Color(0xFFFF9800), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                "BOOK",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                     }
                 }
@@ -215,8 +251,8 @@ class ChatsScreen : Screen {
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
                         unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                        focusedBorderColor = Color.Transparent,
-                        unfocusedBorderColor = Color.Transparent,
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
                         focusedTextColor = MaterialTheme.colorScheme.onBackground,
                         unfocusedTextColor = MaterialTheme.colorScheme.onBackground
                     ),
@@ -276,7 +312,7 @@ class ChatsScreen : Screen {
                             } else false
                         }
                         LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                            items(filteredRooms) { room ->
+                            items(filteredRooms, key = { it.id }) { room ->
                                 val otherUserId = if (room.user1Id == currentUserId) room.user2Id else room.user1Id
                                 var otherUser by remember { mutableStateOf<Profile?>(null) }
                                 
@@ -296,34 +332,58 @@ class ChatsScreen : Screen {
                                     } catch (e: Exception) {}
                                 }
                                 if (otherUser != null) {
-                                    androidx.compose.material3.Card(
-                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clickable {
-                                            navigator?.push(ChatDetailScreen(room.id, otherUser!!))
-                                        },
-                                        colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)),
-                                        shape = RoundedCornerShape(12.dp)
+                                    val isUserOnline = try {
+                                        val lastSeen = com.nephclick.eyefield.utils.parseIsoToEpochMillis(otherUser!!.lastSeen)
+                                        val now = com.nephclick.eyefield.utils.getCurrentTimeMillis()
+                                        lastSeen > 0L && (now - lastSeen) <= 5 * 60 * 1000
+                                    } catch (_: Exception) { false }
+                                    val isRoomPrivate = PersistentCache.getString("privacy_mode_${room.id}") != "false"
+
+                                    val isPinned = room.id in pinnedRoomIds
+                                    Surface(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 4.dp)
+                                            .pointerInput(room.id, otherUser?.id) {
+                                                detectTapGestures(
+                                                    onTap = { navigator?.push(ChatDetailScreen(room.id, otherUser!!)) },
+                                                    onLongPress = {
+                                                        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                                        longPressedRoom = room to otherUser!!
+                                                    }
+                                                )
+                                            },
+                                        color = MaterialTheme.colorScheme.surface,
+                                        shape = RoundedCornerShape(14.dp),
+                                        shadowElevation = 1.dp,
+                                        border = BorderStroke(
+                                            if (isPinned) 1.dp else 0.5.dp,
+                                            if (isPinned) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant
+                                        )
                                     ) {
                                         Row(
                                             modifier = Modifier.fillMaxWidth().padding(12.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            if (otherUser!!.avatarUrl != null) {
-                                                AsyncImage(
-                                                    model = otherUser!!.avatarUrl,
-                                                    contentDescription = stringResource(Res.string.avatar),
-                                                    modifier = Modifier.size(56.dp).clip(CircleShape),
-                                                    contentScale = ContentScale.Crop
+                                            Box {
+                                                UserAvatar(
+                                                    avatarUrl = otherUser!!.avatarUrl,
+                                                    name = otherUser!!.displayName(),
+                                                    size = 52.dp
                                                 )
-                                            } else {
-                                                Box(
-                                                    modifier = Modifier.size(56.dp).clip(CircleShape).background(Color.Gray),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    Text((otherUser!!.username ?: "U").take(1).uppercase(), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 24.sp)
+                                                if (isUserOnline) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(14.dp)
+                                                            .align(Alignment.BottomEnd)
+                                                            .clip(CircleShape)
+                                                            .background(Color(0xFF22C55E))
+                                                            .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape)
+                                                    )
                                                 }
                                             }
-                                            Spacer(modifier = Modifier.width(16.dp))
-                                             Column(modifier = Modifier.weight(1f)) {
+                                            Spacer(modifier = Modifier.width(14.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
                                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                                     Text(
                                                         text = otherUser!!.displayName(),
@@ -334,26 +394,50 @@ class ChatsScreen : Screen {
                                                         overflow = TextOverflow.Ellipsis,
                                                         modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp)
                                                     )
-                                                    Column(horizontalAlignment = Alignment.End) {
-                                                        val t = room.lastMessageTime ?: ""
-                                                        val dateStr = if (t.contains("T")) t.substringBefore("T") else t.take(10)
-                                                        val timeStr = if (t.contains("T")) t.substringAfter("T").take(5) else ""
-                                                        
-                                                        Text(dateStr, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                                            Text(timeStr, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                                        Text(
+                                                            text = com.nephclick.eyefield.utils.formatIsoToLocalDisplay(room.lastMessageTime, relative = false),
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                        if (!isRoomPrivate && !room.lastMessage.isNullOrBlank()) {
                                                             Spacer(modifier = Modifier.width(4.dp))
-                                                            Text("👀", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                                                            Icon(
+                                                                imageVector = com.nephclick.eyefield.ui.components.AppIcons.DoubleCheck,
+                                                                contentDescription = null,
+                                                                tint = Color(0xFF34B7F1),
+                                                                modifier = Modifier.size(14.dp)
+                                                            )
                                                         }
                                                     }
                                                 }
-                                                Text(
-                                                    text = room.lastMessage ?: stringResource(Res.string.start_a_conversation),
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
+                                                Spacer(modifier = Modifier.height(2.dp))
+                                                if (isRoomPrivate) {
+                                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                                        Icon(
+                                                            imageVector = com.nephclick.eyefield.ui.components.AppIcons.ShieldLock,
+                                                            contentDescription = null,
+                                                            tint = Color(0xFF10B981),
+                                                            modifier = Modifier.size(13.dp)
+                                                        )
+                                                        Spacer(modifier = Modifier.width(5.dp))
+                                                        Text(
+                                                            text = stringResource(Res.string.private_chat_preview),
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                } else {
+                                                    Text(
+                                                        text = room.lastMessage ?: stringResource(Res.string.start_a_conversation),
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -361,6 +445,189 @@ class ChatsScreen : Screen {
                             }
                         }
                     }
+                }
+            }
+        }
+
+        // Long-Press Contact Action Bottom Sheet
+        if (longPressedRoom != null) {
+            val (targetRoom, targetUser) = longPressedRoom!!
+            val isPinned = targetRoom.id in pinnedRoomIds
+            val isPrivate = PersistentCache.getString("privacy_mode_${targetRoom.id}") != "false"
+            val isMuted = PersistentCache.getString("muted_room_${targetRoom.id}") == "true"
+
+            ModalBottomSheet(
+                onDismissRequest = { longPressedRoom = null },
+                containerColor = MaterialTheme.colorScheme.surface,
+                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                dragHandle = { BottomSheetDefaults.DragHandle() }
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 10.dp)) {
+                        UserAvatar(avatarUrl = targetUser.avatarUrl, name = targetUser.displayName(), size = 44.dp)
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            Text(targetUser.displayName(), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.onSurface)
+                            Text("@${targetUser.username ?: ""}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
+
+                    // 1. Pin / Unpin Conversation
+                    TextButton(
+                        onClick = {
+                            val updated = if (isPinned) pinnedRoomIds - targetRoom.id else pinnedRoomIds + targetRoom.id
+                            pinnedRoomIds = updated
+                            PersistentCache.saveString("pinned_chat_rooms", updated.joinToString(","))
+                            longPressedRoom = null
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = if (isPinned) stringResource(Res.string.unpin_chat) else stringResource(Res.string.pin_chat),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    // 2. Toggle Privacy Mode
+                    TextButton(
+                        onClick = {
+                            val next = !isPrivate
+                            val flag = if (next) "true" else "false"
+                            PersistentCache.saveString("privacy_mode_${targetRoom.id}", flag)
+                            PersistentCache.saveString("privacy_mode_user_${targetUser.id}", flag)
+                            if (next) {
+                                PersistentCache.saveString("privacy_activated_at_${targetRoom.id}", com.nephclick.eyefield.utils.getCurrentTimeMillis().toString())
+                            }
+                            scope.launch { Supabase.setRoomPrivacyMode(targetRoom.id, currentUserId, next) }
+                            longPressedRoom = null
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = if (isPrivate) stringResource(Res.string.disable_privacy_mode) else stringResource(Res.string.enable_privacy_mode),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    // 3. Mute / Unmute Notifications
+                    TextButton(
+                        onClick = {
+                            PersistentCache.saveString("muted_room_${targetRoom.id}", if (isMuted) "false" else "true")
+                            longPressedRoom = null
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = if (isMuted) stringResource(Res.string.unmute_notifications) else stringResource(Res.string.mute_notifications),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    // 4. View Profile
+                    TextButton(
+                        onClick = {
+                            longPressedRoom = null
+                            navigator?.push(com.nephclick.eyefield.ui.profile.ProfileScreen(targetUser.id))
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = stringResource(Res.string.view_profile),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    // 5. Share Contact
+                    TextButton(
+                        onClick = {
+                            com.nephclick.eyefield.utils.shareText(
+                                platformContext,
+                                "Connect with ${targetUser.displayName()} (@${targetUser.username ?: ""}) on EyeField!"
+                            )
+                            longPressedRoom = null
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = stringResource(Res.string.share_contact),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    // 6. Unfollow Contact
+                    TextButton(
+                        onClick = {
+                            scope.launch {
+                                try {
+                                    if (currentUserId.isNotBlank()) {
+                                        Supabase.toggleFollow(currentUserId, targetUser.id)
+                                    }
+                                } catch (_: Exception) {}
+                            }
+                            longPressedRoom = null
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = stringResource(Res.string.unfollow_contact),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    // 7. Report Contact
+                    TextButton(
+                        onClick = {
+                            scope.launch {
+                                try {
+                                    if (currentUserId.isNotBlank()) {
+                                        Supabase.createUserReport(
+                                            com.nephclick.eyefield.models.UserReport(
+                                                reporterId = currentUserId,
+                                                reportedUserId = targetUser.id,
+                                                reason = "Reported from Chats list"
+                                            )
+                                        )
+                                    }
+                                } catch (_: Exception) {}
+                            }
+                            longPressedRoom = null
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = stringResource(Res.string.report_user),
+                            color = Color(0xFFF59E0B),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    // 8. Delete Conversation
+                    TextButton(
+                        onClick = {
+                            val delRoomId = targetRoom.id
+                            deletedRoomIds = deletedRoomIds + delRoomId
+                            PersistentCache.saveString("cached_chat_messages_$delRoomId", "[]")
+                            scope.launch {
+                                try { Supabase.deleteChatRoom(delRoomId) } catch (_: Exception) {}
+                            }
+                            longPressedRoom = null
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = stringResource(Res.string.delete_conversation),
+                            color = MaterialTheme.colorScheme.error,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    Spacer(Modifier.height(16.dp))
                 }
             }
         }
@@ -431,21 +698,11 @@ class ChatsScreen : Screen {
                                         modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        if (user.avatarUrl != null) {
-                                            AsyncImage(
-                                                model = user.avatarUrl,
-                                                contentDescription = stringResource(Res.string.avatar),
-                                                modifier = Modifier.size(48.dp).clip(CircleShape),
-                                                contentScale = ContentScale.Crop
-                                            )
-                                        } else {
-                                            Box(
-                                                modifier = Modifier.size(48.dp).clip(CircleShape).background(Color.Gray),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Text((user.username ?: "U").take(1).uppercase(), color = Color.White, fontWeight = FontWeight.Bold)
-                                            }
-                                        }
+                                        UserAvatar(
+                                            avatarUrl = user.avatarUrl,
+                                            name = user.displayName(),
+                                            size = 48.dp
+                                        )
                                         Spacer(modifier = Modifier.width(12.dp))
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(user.displayName(), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)

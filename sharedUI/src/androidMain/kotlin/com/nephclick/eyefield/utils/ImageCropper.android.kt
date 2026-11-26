@@ -11,9 +11,22 @@ import kotlin.math.min
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 
-private fun decodeAndRotateBitmap(bytes: ByteArray): Bitmap? {
-    val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
+private fun decodeAndRotateBitmap(bytes: ByteArray, maxDim: Int = 1600): Bitmap? {
     return try {
+        // First decode bounds to compute a safe sample size and prevent OOM
+        val boundsOptions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOptions)
+        var sampleSize = 1
+        val outW = boundsOptions.outWidth
+        val outH = boundsOptions.outHeight
+        if (outW <= 0 || outH <= 0) return null
+        while (outW / sampleSize > maxDim || outH / sampleSize > maxDim) {
+            sampleSize *= 2
+        }
+
+        val decodeOptions = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOptions) ?: return null
+
         val inputStream = ByteArrayInputStream(bytes)
         val exif = ExifInterface(inputStream)
         val orientation = exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
@@ -45,15 +58,15 @@ private fun decodeAndRotateBitmap(bytes: ByteArray): Bitmap? {
         } else {
             bitmap
         }
-    } catch (e: Exception) {
-        bitmap
+    } catch (e: Throwable) {
+        null
     }
 }
 
 actual fun byteArrayToImageBitmap(bytes: ByteArray): ImageBitmap? {
     return try {
-        decodeAndRotateBitmap(bytes)?.asImageBitmap()
-    } catch (e: Exception) {
+        decodeAndRotateBitmap(bytes, 1200)?.asImageBitmap()
+    } catch (e: Throwable) {
         null
     }
 }
@@ -65,16 +78,16 @@ actual fun cropImage(
     scale: Float,
     viewportSize: Int
 ): ByteArray? {
-    try {
-        val originalBitmap = decodeAndRotateBitmap(imageBytes) ?: return null
+    return try {
+        val originalBitmap = decodeAndRotateBitmap(imageBytes, 1600) ?: return imageBytes
 
         val w = originalBitmap.width.toFloat()
         val h = originalBitmap.height.toFloat()
-        val v = viewportSize.toFloat()
+        val v = viewportSize.toFloat().coerceAtLeast(50f)
 
         // Calculate initial scale to fill the viewport (ContentScale.Crop equivalent)
         val s0 = max(v / w, v / h)
-        val s = s0 * scale
+        val s = (s0 * scale).coerceAtLeast(0.001f)
 
         val ws = w * s
         val hs = h * s
@@ -84,24 +97,26 @@ actual fun cropImage(
 
         var cropX = (-xImg) / s
         var cropY = (-yImg) / s
-        var cropSizeOriginal = v / s
+        val cropSizeOriginal = v / s
 
         // Clamp to prevent out of bounds exceptions
-        if (cropX < 0) cropX = 0f
-        if (cropY < 0) cropY = 0f
-        if (cropX + cropSizeOriginal > w) cropSizeOriginal = w - cropX
-        if (cropY + cropSizeOriginal > h) cropSizeOriginal = h - cropY
+        cropX = cropX.coerceIn(0f, (w - 2f).coerceAtLeast(0f))
+        cropY = cropY.coerceIn(0f, (h - 2f).coerceAtLeast(0f))
+        val maxW = (w - cropX).coerceAtLeast(1f)
+        val maxH = (h - cropY).coerceAtLeast(1f)
+        val finalCropSize = min(cropSizeOriginal, min(maxW, maxH)).toInt().coerceIn(1, min(w.toInt(), h.toInt()))
 
         val croppedBitmap = Bitmap.createBitmap(
             originalBitmap,
             cropX.toInt(),
             cropY.toInt(),
-            cropSizeOriginal.toInt(),
-            cropSizeOriginal.toInt()
+            finalCropSize,
+            finalCropSize
         )
 
-        // Scale down to a reasonable size for avatars (e.g., 512x512)
-        val finalBitmap = Bitmap.createScaledBitmap(croppedBitmap, 512, 512, true)
+        // Scale down to a reasonable size for avatars / banners
+        val targetSize = min(finalCropSize, 800)
+        val finalBitmap = Bitmap.createScaledBitmap(croppedBitmap, targetSize, targetSize, true)
 
         val outputStream = ByteArrayOutputStream()
         finalBitmap.compress(Bitmap.CompressFormat.JPEG, 85, outputStream)
@@ -110,9 +125,9 @@ actual fun cropImage(
         if (originalBitmap != finalBitmap) originalBitmap.recycle()
         if (croppedBitmap != finalBitmap) croppedBitmap.recycle()
         
-        return outputStream.toByteArray()
-    } catch (e: Exception) {
-        e.printStackTrace()
-        return null
+        outputStream.toByteArray()
+    } catch (e: Throwable) {
+        android.util.Log.e("ImageCropper", "Error cropping image", e)
+        imageBytes
     }
 }

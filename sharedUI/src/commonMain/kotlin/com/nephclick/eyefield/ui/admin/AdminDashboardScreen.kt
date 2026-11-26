@@ -27,12 +27,29 @@ import eyefield.sharedui.generated.resources.*
 import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
+import io.github.jan.supabase.auth.auth
 
 class AdminDashboardScreen : Screen {
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable
     override fun Content() {
         val navigator = LocalNavigator.currentOrThrow
+        val isAdmin = com.nephclick.eyefield.utils.rememberIsAdmin()
+        if (!isAdmin) {
+            Scaffold(
+                topBar = {
+                    TopAppBar(
+                        title = { Text(stringResource(Res.string.admin_dashboard)) },
+                        navigationIcon = { IconButton(onClick = { navigator.pop() }) { Text("<") } }
+                    )
+                }
+            ) { pv ->
+                Box(modifier = Modifier.fillMaxSize().padding(pv), contentAlignment = Alignment.Center) {
+                    Text(stringResource(Res.string.admin_access_denied), color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                }
+            }
+            return
+        }
         val coroutineScope = rememberCoroutineScope()
         var selectedTab by remember { mutableStateOf(0) }
         val tabs = listOf(
@@ -40,6 +57,9 @@ class AdminDashboardScreen : Screen {
             stringResource(Res.string.admin_users),
             stringResource(Res.string.admin_statistics),
             stringResource(Res.string.admin_promo_card),
+            "Content & Market",
+            "Kope Leads",
+            "App Controls",
             stringResource(Res.string.admin_api_keys)
         )
 
@@ -76,7 +96,10 @@ class AdminDashboardScreen : Screen {
                     1 -> UsersTab()
                     2 -> StatisticsTab()
                     3 -> PromoCardTab()
-                    4 -> ApiKeysTab()
+                    4 -> ContentManagerTab()
+                    5 -> KopeLeadsTab()
+                    6 -> AppControlsTab()
+                    7 -> ApiKeysTab()
                 }
             }
         }
@@ -366,9 +389,17 @@ class AdminDashboardScreen : Screen {
 
     @Composable
     private fun PromoCardTab() {
+        var productSearchQuery by remember { mutableStateOf("") }
+        var allProducts by remember { mutableStateOf<List<Product>>(emptyList()) }
+        var sellerNamesById by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+        var selectedProduct by remember { mutableStateOf<Product?>(null) }
+
+        var promoteToEndocard by remember { mutableStateOf(true) }
+        var promoteToCascadeaBanner by remember { mutableStateOf(true) }
+        var promoteToLimitedOffer by remember { mutableStateOf(true) }
+        var tapDestination by remember { mutableStateOf("product") } // "product" or "profile"
+
         var imageUrl by remember { mutableStateOf("") }
-        var linkType by remember { mutableStateOf("Product ID") } // Product ID or External URL
-        var linkValue by remember { mutableStateOf("") }
         var country by remember { mutableStateOf("Global") }
         var showToast by remember { mutableStateOf(false) }
         val coroutineScope = rememberCoroutineScope()
@@ -379,56 +410,130 @@ class AdminDashboardScreen : Screen {
             selectedImageBytes = bytes
         }
 
-        LazyColumn(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+        LaunchedEffect(Unit) {
+            try {
+                val prods = Supabase.fetchProducts()
+                allProducts = prods
+                val profilesMap = mutableMapOf<String, String>()
+                prods.map { it.sellerId }.distinct().forEach { sid ->
+                    val p = Supabase.getCachedProfile(sid) ?: Supabase.fetchProfile(sid)
+                    if (p != null) {
+                        profilesMap[sid] = "${p.displayName()} @${p.username ?: ""}"
+                    }
+                }
+                sellerNamesById = profilesMap
+            } catch (_: Exception) {}
+        }
+
+        val matchingProducts = remember(allProducts, sellerNamesById, productSearchQuery) {
+            val q = productSearchQuery.trim()
+            if (q.isBlank()) allProducts.take(15)
+            else allProducts.filter { p ->
+                p.name.contains(q, ignoreCase = true) ||
+                    (sellerNamesById[p.sellerId]?.contains(q, ignoreCase = true) == true)
+            }.take(20)
+        }
+
+        LazyColumn(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
                 Text(stringResource(Res.string.admin_create_promo_card), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Spacer(modifier = Modifier.height(16.dp))
-                
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // Search Product by Name or Seller Name
+                OutlinedTextField(
+                    value = productSearchQuery,
+                    onValueChange = { productSearchQuery = it },
+                    label = { Text(stringResource(Res.string.admin_search_product_or_seller)) },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    singleLine = true
+                )
+            }
+
+            // Matching products list
+            items(matchingProducts, key = { it.id }) { prod ->
+                val isSel = selectedProduct?.id == prod.id
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (isSel) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface,
+                    border = androidx.compose.foundation.BorderStroke(
+                        if (isSel) 1.5.dp else 0.5.dp,
+                        if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                    ),
+                    modifier = Modifier.fillMaxWidth().clickable { selectedProduct = prod }
+                ) {
+                    Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        val thumb = prod.mediaUrls.firstOrNull()
+                        if (!thumb.isNullOrBlank()) {
+                            AsyncImage(
+                                model = thumb,
+                                contentDescription = prod.name,
+                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp))
+                            )
+                            Spacer(Modifier.width(10.dp))
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(prod.name, fontWeight = FontWeight.Bold, maxLines = 1)
+                            Text(
+                                text = sellerNamesById[prod.sellerId] ?: prod.sellerId.take(8),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
+                        if (prod.isLimitedEdition) {
+                            Text("Limited", color = Color(0xFFEF4444), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+
+            item {
+                Spacer(modifier = Modifier.height(4.dp))
+                // Placement Checkboxes (Endocard / Cascadea Banner / Cascadea Limited Offer)
+                Text(stringResource(Res.string.admin_placement), fontWeight = FontWeight.Bold)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = promoteToEndocard, onCheckedChange = { promoteToEndocard = it })
+                    Text("Endocard Virtual Companion")
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = promoteToCascadeaBanner, onCheckedChange = { promoteToCascadeaBanner = it })
+                    Text("Cascadea Banner Cards")
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = promoteToLimitedOffer, onCheckedChange = { promoteToLimitedOffer = it })
+                    Text("Cascadea Limited Offer")
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+                // Tap Destination (Product Details vs Seller Profile)
+                Text(stringResource(Res.string.admin_tap_destination), fontWeight = FontWeight.Bold)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(selected = tapDestination == "product", onClick = { tapDestination = "product" })
+                    Text(stringResource(Res.string.view_product_details))
+                    Spacer(modifier = Modifier.width(12.dp))
+                    RadioButton(selected = tapDestination == "profile", onClick = { tapDestination = "profile" })
+                    Text(stringResource(Res.string.view_profile))
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+                // Optional Custom Banner Upload (falls back to selected product's own image automatically!)
                 if (selectedImageBytes != null) {
                     Text("${stringResource(Res.string.admin_image_selected)}${selectedImageBytes!!.size / 1024}${stringResource(Res.string.admin_kb)}", color = MaterialTheme.colorScheme.primary)
-                    Spacer(modifier = Modifier.height(8.dp))
                     TextButton(onClick = { selectedImageBytes = null }) { Text(stringResource(Res.string.admin_remove_image)) }
                 } else {
-                    OutlinedButton(
-                        onClick = { imagePickerLauncher() },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
+                    OutlinedButton(onClick = { imagePickerLauncher() }, modifier = Modifier.fillMaxWidth()) {
                         Text(stringResource(Res.string.admin_upload_promo_image))
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(stringResource(Res.string.admin_or_enter_url))
-                    OutlinedTextField(
-                        value = imageUrl,
-                        onValueChange = { imageUrl = it },
-                        label = { Text(stringResource(Res.string.admin_image_url)) },
-                        modifier = Modifier.fillMaxWidth()
+                    Text(
+                        text = stringResource(Res.string.admin_auto_reuse_product_image),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    if (imageUrl.isNotBlank()) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text("${stringResource(Res.string.admin_preview_url)}$imageUrl", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
-                    }
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(Res.string.admin_link_type))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    RadioButton(selected = linkType == "Product ID", onClick = { linkType = "Product ID" })
-                    Text(stringResource(Res.string.admin_product_id))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    RadioButton(selected = linkType == "External URL", onClick = { linkType = "External URL" })
-                    Text(stringResource(Res.string.admin_external_url))
-                }
-
-                Spacer(modifier = Modifier.height(16.dp))
-                OutlinedTextField(
-                    value = linkValue,
-                    onValueChange = { linkValue = it },
-                    label = { Text("${stringResource(Res.string.admin_enter)}$linkType") },
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(8.dp))
                 OutlinedTextField(
                     value = country,
                     onValueChange = { country = it },
@@ -436,53 +541,75 @@ class AdminDashboardScreen : Screen {
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                Spacer(modifier = Modifier.height(24.dp))
+                Spacer(modifier = Modifier.height(16.dp))
                 if (isLoading) {
                     val pct = (adminUploadProgress * 100).toInt()
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(progress = adminUploadProgress, modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        CircularProgressIndicator(progress = { adminUploadProgress }, modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Uploading promo $pct%", style = MaterialTheme.typography.labelSmall)
+                        Text("Publishing $pct%", style = MaterialTheme.typography.labelSmall)
                     }
                 }
                 Button(
                     onClick = {
+                        val chosen = selectedProduct ?: return@Button
                         coroutineScope.launch {
-                                try {
+                            try {
                                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { isLoading = true; adminUploadProgress = 0f }
                                 val finalImageUrl = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
                                     if (selectedImageBytes != null) {
-                                        com.nephclick.eyefield.utils.R2Uploader.uploadMedia(selectedImageBytes!!, "promo", "image/jpeg", "jpg") { sent, total ->
+                                        val croppedBanner = com.nephclick.eyefield.utils.applyImageAdjustments(
+                                            bytes = selectedImageBytes!!,
+                                            cropAspect = 16f / 9f
+                                        )
+                                        com.nephclick.eyefield.utils.R2Uploader.uploadMedia(croppedBanner, "promo", "image/jpeg", "jpg") { sent, total ->
                                             val pct = if (total > 0) sent.toFloat() / total.toFloat() else 0f
                                             kotlinx.coroutines.runBlocking { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { adminUploadProgress = pct } }
                                         }
                                     } else {
-                                        imageUrl.ifBlank { "https://via.placeholder.com/400x200" }
+                                        // Automatically reuse selected product's own image if no custom banner uploaded
+                                        chosen.mediaUrls.firstOrNull() ?: imageUrl.ifBlank { "https://via.placeholder.com/400x200" }
                                     }
                                 }
-                                val productId = if (linkType == "Product ID") linkValue else null
-                                val externalUrl = if (linkType == "External URL") linkValue else null
-                                Supabase.createPromoCard(PromoCard(
-                                    imageUrl = finalImageUrl,
-                                    productId = productId,
-                                    externalUrl = externalUrl,
-                                    country = country
-                                ))
+                                val targetLink = if (tapDestination == "profile") "profile:${chosen.sellerId}" else "product:${chosen.id}"
+                                if (promoteToLimitedOffer) {
+                                    Supabase.setProductLimitedOffer(chosen.id, true)
+                                }
+                                if (promoteToEndocard) {
+                                    Supabase.createPromotionalCard(
+                                        PromotionalCard(
+                                            title = chosen.name,
+                                            imageUrl = finalImageUrl,
+                                            link = targetLink,
+                                            active = true
+                                        )
+                                    )
+                                }
+                                if (promoteToCascadeaBanner) {
+                                    Supabase.createPromoCard(
+                                        PromoCard(
+                                            imageUrl = finalImageUrl,
+                                            productId = if (tapDestination == "product") chosen.id else null,
+                                            externalUrl = if (tapDestination == "profile") targetLink else null,
+                                            country = country
+                                        )
+                                    )
+                                }
                                 showToast = true
-                                imageUrl = ""
                                 selectedImageBytes = null
-                                linkValue = ""
+                                allProducts = Supabase.fetchProducts()
                             } catch (e: Exception) {
-                                println("Promo upload failed: ${e.message}")
+                                println("Promo publish failed: ${e.message}")
                             } finally {
                                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { isLoading = false }
                             }
                         }
                     },
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = linkValue.isNotBlank() && country.isNotBlank()
+                    modifier = Modifier.fillMaxWidth().height(50.dp),
+                    shape = RoundedCornerShape(24.dp),
+                    enabled = selectedProduct != null && !isLoading
                 ) {
-                    Text(stringResource(Res.string.admin_submit_promo_card))
+                    Text(stringResource(Res.string.admin_submit_promo_card), fontWeight = FontWeight.Bold)
                 }
 
                 Spacer(modifier = Modifier.height(16.dp))
@@ -602,6 +729,320 @@ class AdminDashboardScreen : Screen {
                         showToast = false
                     }
                     Text(stringResource(Res.string.admin_api_keys_success), color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 16.dp))
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun ContentManagerTab() {
+        val scope = rememberCoroutineScope()
+        var subTab by remember { mutableStateOf(0) } // 0: Products, 1: Echoes Posts, 2: Pulses, 3: Active Promos
+        var searchQuery by remember { mutableStateOf("") }
+        var products by remember { mutableStateOf<List<Product>>(emptyList()) }
+        var posts by remember { mutableStateOf<List<Post>>(emptyList()) }
+        var pulses by remember { mutableStateOf<List<Pulse>>(emptyList()) }
+        // Moderation deletes go through a confirmation; kind = "product" | "post" | "pulse"
+        var pendingDelete by remember { mutableStateOf<Pair<String, String>?>(null) }
+        var adminDeleting by remember { mutableStateOf(false) }
+        var adminDeleteError by remember { mutableStateOf<String?>(null) }
+        val adminDeleteFailedStr = stringResource(Res.string.delete_failed)
+        pendingDelete?.let { (kind, id) ->
+            com.nephclick.eyefield.ui.components.ConfirmDeleteDialog(
+                title = stringResource(when (kind) { "post" -> Res.string.delete_post; "pulse" -> Res.string.delete_pulse; else -> Res.string.delete_product }),
+                message = stringResource(when (kind) { "post" -> Res.string.delete_post_confirm; "pulse" -> Res.string.delete_pulse_confirm; else -> Res.string.delete_product_confirm }),
+                isWorking = adminDeleting,
+                errorMessage = adminDeleteError,
+                onConfirm = {
+                    adminDeleting = true
+                    adminDeleteError = null
+                    scope.launch {
+                        val ok = when (kind) {
+                            "post" -> Supabase.deletePost(id)
+                            "pulse" -> Supabase.deletePulse(id)
+                            else -> Supabase.deleteProduct(id)
+                        }
+                        adminDeleting = false
+                        if (ok) {
+                            when (kind) {
+                                "post" -> posts = posts.filter { it.id != id }
+                                "pulse" -> pulses = pulses.filter { it.id != id }
+                                else -> products = products.filter { it.id != id }
+                            }
+                            pendingDelete = null
+                        } else adminDeleteError = adminDeleteFailedStr
+                    }
+                },
+                onDismiss = { pendingDelete = null; adminDeleteError = null }
+            )
+        }
+        var endocardPromos by remember { mutableStateOf<List<PromotionalCard>>(emptyList()) }
+        var cascadeaPromos by remember { mutableStateOf<List<PromoCard>>(emptyList()) }
+        var isLoading by remember { mutableStateOf(true) }
+
+        LaunchedEffect(Unit) {
+            try {
+                products = Supabase.fetchProducts()
+                posts = Supabase.fetchPosts()
+                pulses = Supabase.fetchPulses()
+                endocardPromos = Supabase.fetchPromotionalCards()
+                cascadeaPromos = Supabase.fetchPromoCards()
+            } catch (_: Exception) {}
+            isLoading = false
+        }
+
+        Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("Products", "Echoes", "Pulses", "Banners").forEachIndexed { idx, label ->
+                    val sel = subTab == idx
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.weight(1f).clickable { subTab = idx }
+                    ) {
+                        Text(
+                            text = label,
+                            color = if (sel) Color.White else MaterialTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(vertical = 8.dp).wrapContentWidth(Alignment.CenterHorizontally)
+                        )
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text("Filter by title or content...") },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            if (isLoading) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            } else {
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    when (subTab) {
+                        0 -> {
+                            val filtered = products.filter { searchQuery.isBlank() || it.name.contains(searchQuery, true) }
+                            items(filtered, key = { it.id }) { prod ->
+                                Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
+                                    Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(prod.name, fontWeight = FontWeight.Bold)
+                                            Text("${prod.currency} ${prod.currentPrice} • ${if (prod.isLimitedEdition) "★ Limited Offer" else "Standard"}", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+                                        }
+                                        TextButton(onClick = {
+                                            val next = !prod.isLimitedEdition
+                                            scope.launch {
+                                                Supabase.setProductLimitedOffer(prod.id, next)
+                                                products = Supabase.fetchProducts()
+                                            }
+                                        }) { Text(if (prod.isLimitedEdition) "Unset Ltd" else "Set Ltd") }
+                                        TextButton(onClick = {
+                                            pendingDelete = "product" to prod.id
+                                        }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                                    }
+                                }
+                            }
+                        }
+                        1 -> {
+                            val filtered = posts.filter { searchQuery.isBlank() || (it.content ?: "").contains(searchQuery, true) }
+                            items(filtered, key = { it.id }) { post ->
+                                Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
+                                    Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(post.content?.take(80) ?: "(Media Post)", fontWeight = FontWeight.SemiBold)
+                                            Text("Post ID: ${post.id.take(8)} • ${post.mediaUrls.size} media", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+                                        }
+                                        TextButton(onClick = {
+                                            pendingDelete = "post" to post.id
+                                        }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                                    }
+                                }
+                            }
+                        }
+                        2 -> {
+                            items(pulses, key = { it.id }) { pulse ->
+                                Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
+                                    Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text("Pulse (${pulse.mediaType})", fontWeight = FontWeight.Bold)
+                                            Text("Expires: ${pulse.expiresAt ?: "-"}", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+                                        }
+                                        TextButton(onClick = {
+                                            pendingDelete = "pulse" to pulse.id
+                                        }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                                    }
+                                }
+                            }
+                        }
+                        3 -> {
+                            item { Text("Endocard Companion Banners (${endocardPromos.size})", fontWeight = FontWeight.Bold) }
+                            items(endocardPromos) { card ->
+                                Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
+                                    Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(card.title, fontWeight = FontWeight.Bold)
+                                            Text(card.link ?: "", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+                                        }
+                                        TextButton(onClick = {
+                                            val cid = card.id ?: return@TextButton
+                                            endocardPromos = endocardPromos.filter { it.id != cid }
+                                            scope.launch { Supabase.deletePromotionalCard(cid) }
+                                        }) { Text("Remove", color = MaterialTheme.colorScheme.error) }
+                                    }
+                                }
+                            }
+                            item { Spacer(Modifier.height(8.dp)); Text("Cascadea Carousel Banners (${cascadeaPromos.size})", fontWeight = FontWeight.Bold) }
+                            items(cascadeaPromos) { card ->
+                                Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
+                                    Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text("Country: ${card.country ?: "Global"}", fontWeight = FontWeight.Bold)
+                                            Text(card.externalUrl ?: "product:${card.productId ?: ""}", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+                                        }
+                                        TextButton(onClick = {
+                                            val cid = card.id ?: return@TextButton
+                                            cascadeaPromos = cascadeaPromos.filter { it.id != cid }
+                                            scope.launch { Supabase.deletePromoCard(cid) }
+                                        }) { Text("Remove", color = MaterialTheme.colorScheme.error) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun KopeLeadsTab() {
+        var companies by remember { mutableStateOf<List<KopeCompany>>(emptyList()) }
+        var individuals by remember { mutableStateOf<List<KopeIndividual>>(emptyList()) }
+        var isLoading by remember { mutableStateOf(true) }
+        val clipboard = LocalClipboardManager.current
+
+        LaunchedEffect(Unit) {
+            companies = Supabase.fetchKopeCompanies()
+            individuals = Supabase.fetchKopeIndividuals()
+            isLoading = false
+        }
+
+        if (isLoading) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize().padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                item { Text("Kope Companies (${companies.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
+                items(companies) { c ->
+                    Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Text(c.companyName, fontWeight = FontWeight.Bold)
+                            Text("Country: ${c.country}", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+                            Text(c.description ?: "", style = MaterialTheme.typography.bodySmall)
+                            TextButton(onClick = { clipboard.setText(AnnotatedString("${c.companyName} | ${c.country} | ${c.description ?: ""}")) }) {
+                                Text("Copy Details")
+                            }
+                        }
+                    }
+                }
+                item { Spacer(Modifier.height(8.dp)); Text("Kope Individuals (${individuals.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
+                items(individuals) { ind ->
+                    Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Text(ind.fullName, fontWeight = FontWeight.Bold)
+                            Text("Country: ${ind.country}", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+                            Text(ind.description ?: "", style = MaterialTheme.typography.bodySmall)
+                            TextButton(onClick = { clipboard.setText(AnnotatedString("${ind.fullName} | ${ind.country} | ${ind.description ?: ""}")) }) {
+                                Text("Copy Details")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun AppControlsTab() {
+        var maintenanceMode by remember { mutableStateOf(com.nephclick.eyefield.utils.PersistentCache.getString("admin_maintenance_mode") == "true") }
+        var announcementText by remember { mutableStateOf(com.nephclick.eyefield.utils.PersistentCache.getString("admin_global_announcement") ?: "") }
+        var minVersion by remember { mutableStateOf(com.nephclick.eyefield.utils.PersistentCache.getString("admin_min_version") ?: "1.0.30") }
+        var aiEnabled by remember { mutableStateOf(com.nephclick.eyefield.utils.PersistentCache.getString("admin_ai_enabled") != "false") }
+        var savedMsg by remember { mutableStateOf(false) }
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            item {
+                Text("Platform Controls & Feature Flags", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            }
+            item {
+                Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Maintenance Mode", fontWeight = FontWeight.Bold)
+                            Text("Temporarily pause non-admin writes during upgrades", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+                        }
+                        Switch(checked = maintenanceMode, onCheckedChange = { maintenanceMode = it })
+                    }
+                }
+            }
+            item {
+                Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Endocard Virtual Companion", fontWeight = FontWeight.Bold)
+                            Text("Enable or pause AI companion access globally", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+                        }
+                        Switch(checked = aiEnabled, onCheckedChange = { aiEnabled = it })
+                    }
+                }
+            }
+            item {
+                OutlinedTextField(
+                    value = announcementText,
+                    onValueChange = { announcementText = it },
+                    label = { Text("Global Announcement Banner") },
+                    placeholder = { Text("e.g. Welcome to EyeField v30!") },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp)
+                )
+            }
+            item {
+                OutlinedTextField(
+                    value = minVersion,
+                    onValueChange = { minVersion = it },
+                    label = { Text("Minimum Supported App Version") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp)
+                )
+            }
+            item {
+                Button(
+                    onClick = {
+                        com.nephclick.eyefield.utils.PersistentCache.saveString("admin_maintenance_mode", if (maintenanceMode) "true" else "false")
+                        com.nephclick.eyefield.utils.PersistentCache.saveString("admin_ai_enabled", if (aiEnabled) "true" else "false")
+                        com.nephclick.eyefield.utils.PersistentCache.saveString("admin_global_announcement", announcementText)
+                        com.nephclick.eyefield.utils.PersistentCache.saveString("admin_min_version", minVersion)
+                        savedMsg = true
+                    },
+                    modifier = Modifier.fillMaxWidth().height(50.dp),
+                    shape = RoundedCornerShape(24.dp)
+                ) {
+                    Text("Save App Controls", fontWeight = FontWeight.Bold)
+                }
+                if (savedMsg) {
+                    Spacer(Modifier.height(8.dp))
+                    Text("Controls saved successfully!", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
                 }
             }
         }

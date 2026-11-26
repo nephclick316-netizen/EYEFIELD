@@ -1,10 +1,13 @@
 package com.nephclick.eyefield.ui.auth
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -50,10 +53,14 @@ class LoginScreen : Screen {
         val coroutineScope = rememberCoroutineScope()
         var errorMessage by remember { mutableStateOf<String?>(null) }
         var isLoading by remember { mutableStateOf(false) }
+        var isEmailSignupInProgress by remember { mutableStateOf(false) }
 
         val sessionStatus by Supabase.client.auth.sessionStatus.collectAsState(io.github.jan.supabase.auth.status.SessionStatus.Initializing)
-        LaunchedEffect(sessionStatus, isLogin) {
-            if (isLogin && sessionStatus is io.github.jan.supabase.auth.status.SessionStatus.Authenticated) {
+        LaunchedEffect(sessionStatus) {
+            if (!isEmailSignupInProgress &&
+                navigator.lastItem is LoginScreen &&
+                sessionStatus is io.github.jan.supabase.auth.status.SessionStatus.Authenticated
+            ) {
                 isLoading = true
                 errorMessage = null
                 try {
@@ -119,19 +126,12 @@ class LoginScreen : Screen {
                     .padding(paddingValues),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // Top Branding Section
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = "Eye",
-                        color = MaterialTheme.colorScheme.onBackground,
-                        style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Black)
-                    )
-                    Text(
-                        text = "Field",
-                        color = MaterialTheme.colorScheme.secondary,
-                        style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Black)
-                    )
-                }
+                // Top Branding Section — Single uniform color
+                Text(
+                    text = "EyeField",
+                    color = MaterialTheme.colorScheme.onBackground,
+                    style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Black)
+                )
 
                 Spacer(modifier = Modifier.height(16.dp))
 
@@ -154,6 +154,7 @@ class LoginScreen : Screen {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
                             .padding(24.dp)
                     ) {
                         // Tabs
@@ -165,9 +166,10 @@ class LoginScreen : Screen {
                                 onClick = { isLogin = true },
                                 modifier = Modifier.weight(1f).height(48.dp),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (isLogin) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.background,
-                                    contentColor = if (isLogin) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onBackground
+                                    containerColor = if (isLogin) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                                    contentColor = if (isLogin) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
                                 ),
+                                border = if (!isLogin) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
                                 shape = RoundedCornerShape(12.dp)
                             ) {
                                 Text(stringResource(Res.string.login_tab), fontWeight = FontWeight.Bold)
@@ -177,9 +179,10 @@ class LoginScreen : Screen {
                                 onClick = { isLogin = false },
                                 modifier = Modifier.weight(1f).height(48.dp),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (!isLogin) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.background,
-                                    contentColor = if (!isLogin) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onBackground
+                                    containerColor = if (!isLogin) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                                    contentColor = if (!isLogin) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
                                 ),
+                                border = if (isLogin) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
                                 shape = RoundedCornerShape(12.dp)
                             ) {
                                 Text(stringResource(Res.string.signup_tab), fontWeight = FontWeight.Bold)
@@ -208,13 +211,18 @@ class LoginScreen : Screen {
                         TextField(
                             value = email,
                             onValueChange = { email = it },
-                            placeholder = { Text(stringResource(Res.string.email_placeholder)) },
+                            placeholder = { Text(stringResource(Res.string.email_placeholder), color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)) },
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
                             shape = RoundedCornerShape(12.dp),
                             colors = TextFieldDefaults.colors(
                                 focusedContainerColor = MaterialTheme.colorScheme.background,
                                 unfocusedContainerColor = MaterialTheme.colorScheme.background,
+                                focusedTextColor = MaterialTheme.colorScheme.onBackground,
+                                unfocusedTextColor = MaterialTheme.colorScheme.onBackground,
+                                focusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                cursorColor = MaterialTheme.colorScheme.primary,
                                 focusedIndicatorColor = Color.Transparent,
                                 unfocusedIndicatorColor = Color.Transparent
                             ),
@@ -254,17 +262,29 @@ class LoginScreen : Screen {
                         TextField(
                             value = password,
                             onValueChange = { password = it },
-                            placeholder = { Text(stringResource(Res.string.password_placeholder)) },
+                            placeholder = { Text(stringResource(Res.string.password_placeholder), color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)) },
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
                             shape = RoundedCornerShape(12.dp),
                             colors = TextFieldDefaults.colors(
                                 focusedContainerColor = MaterialTheme.colorScheme.background,
                                 unfocusedContainerColor = MaterialTheme.colorScheme.background,
+                                focusedTextColor = MaterialTheme.colorScheme.onBackground,
+                                unfocusedTextColor = MaterialTheme.colorScheme.onBackground,
+                                focusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                cursorColor = MaterialTheme.colorScheme.primary,
                                 focusedIndicatorColor = Color.Transparent,
                                 unfocusedIndicatorColor = Color.Transparent
                             ),
-                            leadingIcon = { Text("🔒") },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = com.nephclick.eyefield.ui.components.AppIcons.Lock,
+                                    contentDescription = stringResource(Res.string.password),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            },
                             visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
                             trailingIcon = {
                                 val text = if (passwordVisible) stringResource(Res.string.hide) else stringResource(Res.string.show)
@@ -287,17 +307,29 @@ class LoginScreen : Screen {
                             TextField(
                                 value = confirmPassword,
                                 onValueChange = { confirmPassword = it },
-                                placeholder = { Text(stringResource(Res.string.password_placeholder)) },
+                                placeholder = { Text(stringResource(Res.string.password_placeholder), color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)) },
                                 modifier = Modifier.fillMaxWidth(),
                                 singleLine = true,
                                 shape = RoundedCornerShape(12.dp),
                                 colors = TextFieldDefaults.colors(
                                     focusedContainerColor = MaterialTheme.colorScheme.background,
                                     unfocusedContainerColor = MaterialTheme.colorScheme.background,
+                                    focusedTextColor = MaterialTheme.colorScheme.onBackground,
+                                    unfocusedTextColor = MaterialTheme.colorScheme.onBackground,
+                                    focusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                    unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                    cursorColor = MaterialTheme.colorScheme.primary,
                                     focusedIndicatorColor = Color.Transparent,
                                     unfocusedIndicatorColor = Color.Transparent
                                 ),
-                                leadingIcon = { Text("🔒") },
+                                leadingIcon = {
+                                Icon(
+                                    imageVector = com.nephclick.eyefield.ui.components.AppIcons.Lock,
+                                    contentDescription = stringResource(Res.string.password),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            },
                                 visualTransformation = if (confirmPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
                                 trailingIcon = {
                                     val text = if (confirmPasswordVisible) stringResource(Res.string.hide) else stringResource(Res.string.show)
@@ -419,13 +451,15 @@ class LoginScreen : Screen {
                                                 isLoading = false
                                                 return@launch
                                             }
+                                            isEmailSignupInProgress = true
                                             Supabase.client.auth.signUpWith(Email) {
                                                 this.email = reqEmail
                                                 this.password = reqPassword
                                             }
-                                            navigator.push(OnboardingScreen(userEmail = reqEmail))
+                                            navigator.replace(OnboardingScreen(userEmail = reqEmail))
                                         }
                                     } catch (e: Exception) {
+                                        isEmailSignupInProgress = false
                                         errorMessage = e.message ?: errorAuthenticationFailed
                                     } finally {
                                         isLoading = false
@@ -485,10 +519,10 @@ class LoginScreen : Screen {
                             modifier = Modifier.fillMaxWidth().height(56.dp),
                             shape = RoundedCornerShape(16.dp),
                             colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = MaterialTheme.colorScheme.background,
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                                 contentColor = MaterialTheme.colorScheme.onBackground
                             ),
-                            border = null
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                         ) {
                             Image(
                                 painter = painterResource(Res.drawable.google),

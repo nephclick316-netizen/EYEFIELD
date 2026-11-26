@@ -41,6 +41,20 @@ const Auth = () => {
   const [fullName, setFullName] = useState("");
   const [acceptTerms, setAcceptTerms] = useState(false);
 
+  const handleForgotPassword = async () => {
+    if (!email) {
+      toast.error("Please enter your email address to reset password.");
+      return;
+    }
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(email);
+      if (error) throw error;
+      toast.success("Password reset instructions have been sent to your email.");
+    } catch (err: any) {
+      toast.error(err.message || "Failed to send reset email.");
+    }
+  };
+
   const handleAuth = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
@@ -220,7 +234,7 @@ const Auth = () => {
             <div className="space-y-2">
               <div className="flex justify-between items-center ml-2">
                 <Label htmlFor="password" className="text-xs font-black text-muted-foreground uppercase tracking-widest">Password</Label>
-                {isLogin && <button type="button" className="text-[10px] font-black text-accent hover:underline">Forgot?</button>}
+                {isLogin && <button type="button" onClick={handleForgotPassword} className="text-[10px] font-black text-accent hover:underline">Forgot?</button>}
               </div>
               <div className="relative">
                 <Lock className="absolute left-4 top-1/2 -translate-y-1/2 text-muted-foreground" size={18} />

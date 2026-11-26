@@ -25,6 +25,7 @@ import androidx.compose.ui.window.Dialog
 import cafe.adriel.voyager.core.screen.Screen
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
+import com.nephclick.eyefield.ui.components.UserAvatar
 import com.nephclick.eyefield.ui.auth.LoginScreen
 import com.nephclick.eyefield.ui.admin.AdminScreen
 import com.nephclick.eyefield.ui.home.LocalPlatformContext
@@ -36,6 +37,7 @@ import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 import com.nephclick.eyefield.Supabase
 import com.nephclick.eyefield.models.Profile
+import com.nephclick.eyefield.models.displayName
 import com.nephclick.eyefield.models.Post
 import com.nephclick.eyefield.models.Business
 import io.github.jan.supabase.auth.auth
@@ -56,88 +58,180 @@ class ProfileScreen(val providedUserId: String? = null) : Screen {
         var showFullScreenAvatar by remember { mutableStateOf(false) }
         var imageLoadError by remember { mutableStateOf<String?>(null) }
 
-        var profile by remember { mutableStateOf<Profile?>(null) }
-        var business by remember { mutableStateOf<Business?>(null) }
-        var isLoading by remember { mutableStateOf(true) }
         val session = Supabase.client.auth.currentSessionOrNull()
         val userEmail = session?.user?.email
-        
+        val targetUserId = providedUserId ?: session?.user?.id ?: ""
+
+        var profile by remember(targetUserId) {
+            mutableStateOf<Profile?>(
+                Supabase.getCachedProfile(targetUserId)
+                    ?: com.nephclick.eyefield.utils.GlobalState.currentUser.value?.takeIf { it.id == targetUserId }
+            )
+        }
+        var business by remember(targetUserId) {
+            mutableStateOf<Business?>(Supabase.getCachedBusiness(targetUserId))
+        }
+        var isLoading by remember(targetUserId) {
+            val hasVisited = com.nephclick.eyefield.utils.PersistentCache.getString("profile_visited_$targetUserId") == "true"
+            mutableStateOf(profile == null && !hasVisited && targetUserId.isNotBlank())
+        }
+
         val coroutineScope = rememberCoroutineScope()
         var searchUsersQuery by remember { mutableStateOf("") }
         var searchUsersResult by remember { mutableStateOf<List<Profile>>(emptyList()) }
 
-        var userProducts by remember { mutableStateOf<List<com.nephclick.eyefield.models.Product>>(emptyList()) }
-        var isFollowingMainProfile by remember { mutableStateOf(false) }
-        var userEchoes by remember { mutableStateOf<List<Post>>(emptyList()) }
-        var userSavedEchoes by remember { mutableStateOf<List<Post>>(emptyList()) }
-        var followersList by remember { mutableStateOf<List<Profile>>(emptyList()) }
-        var followingList by remember { mutableStateOf<List<Profile>>(emptyList()) }
+        var userProducts by remember(targetUserId) {
+            mutableStateOf<List<com.nephclick.eyefield.models.Product>>(Supabase.getCachedUserProducts(targetUserId))
+        }
+        var isFollowingMainProfile by remember(targetUserId) {
+            val currentUid = session?.user?.id ?: ""
+            val cachedFollow = com.nephclick.eyefield.utils.PersistentCache.getString("is_following_${currentUid}_$targetUserId") == "true"
+            mutableStateOf(cachedFollow)
+        }
+        var userEchoes by remember(targetUserId) {
+            mutableStateOf<List<Post>>(Supabase.getCachedUserPosts(targetUserId))
+        }
+        // Pending profile-grid deletion: ("post" | "product") to id. Confirmed before anything is removed.
+        var profilePendingDelete by remember { mutableStateOf<Pair<String, String>?>(null) }
+        var profileDeleting by remember { mutableStateOf(false) }
+        var profileDeleteError by remember { mutableStateOf<String?>(null) }
+        val profileDeleteFailedStr = stringResource(Res.string.delete_failed)
+        profilePendingDelete?.let { (kind, id) ->
+            val isPost = kind == "post"
+            com.nephclick.eyefield.ui.components.ConfirmDeleteDialog(
+                title = stringResource(if (isPost) Res.string.delete_post else Res.string.delete_product),
+                message = stringResource(if (isPost) Res.string.delete_post_confirm else Res.string.delete_product_confirm),
+                isWorking = profileDeleting,
+                errorMessage = profileDeleteError,
+                onConfirm = {
+                    profileDeleting = true
+                    profileDeleteError = null
+                    coroutineScope.launch {
+                        val ok = if (isPost) Supabase.deletePost(id) else Supabase.deleteProduct(id)
+                        profileDeleting = false
+                        if (ok) {
+                            if (isPost) {
+                                userEchoes = userEchoes.filter { it.id != id }
+                                com.nephclick.eyefield.utils.GlobalState.hiddenPostIds.value =
+                                    com.nephclick.eyefield.utils.GlobalState.hiddenPostIds.value + id
+                            } else {
+                                userProducts = userProducts.filter { it.id != id }
+                                com.nephclick.eyefield.utils.GlobalState.hiddenProductIds.value =
+                                    com.nephclick.eyefield.utils.GlobalState.hiddenProductIds.value + id
+                            }
+                            profilePendingDelete = null
+                        } else profileDeleteError = profileDeleteFailedStr
+                    }
+                },
+                onDismiss = { profilePendingDelete = null; profileDeleteError = null }
+            )
+        }
+        var userSavedEchoes by remember(targetUserId) {
+            mutableStateOf<List<Post>>(Supabase.getCachedUserSavedPosts(targetUserId))
+        }
+        var followersList by remember(targetUserId) {
+            mutableStateOf<List<Profile>>(Supabase.getCachedFollowers(targetUserId))
+        }
+        var followingList by remember(targetUserId) {
+            mutableStateOf<List<Profile>>(Supabase.getCachedFollowing(targetUserId))
+        }
         var gridColumns by remember { mutableStateOf(2) }
         var showGridDropdown by remember { mutableStateOf(false) }
         var fullscreenEchoPost by remember { mutableStateOf<Post?>(null) }
 
+        val isOwnProfile = session?.user?.id != null && (session.user?.id == (profile?.id ?: targetUserId))
+
+        // Immediately sync any in-memory cache updates (e.g. when returning from EditProfileScreen)
         LaunchedEffect(Unit) {
-            val cachedProfile = com.nephclick.eyefield.utils.PersistentCache.getString("cached_profile_${providedUserId ?: session?.user?.id}")
-            if (!cachedProfile.isNullOrEmpty()) {
-                try { profile = kotlinx.serialization.json.Json.decodeFromString(cachedProfile) } catch(e: Exception) {}
+            if (targetUserId.isNotBlank()) {
+                Supabase.getCachedProfile(targetUserId)?.let { profile = it }
+                Supabase.getCachedBusiness(targetUserId)?.let { business = it }
+                val cachedEchoes = Supabase.getCachedUserPosts(targetUserId)
+                if (cachedEchoes.isNotEmpty()) userEchoes = cachedEchoes
+                val cachedProds = Supabase.getCachedUserProducts(targetUserId)
+                if (cachedProds.isNotEmpty()) userProducts = cachedProds
+                if (profile != null) isLoading = false
             }
-            if (session != null) {
-                try {
-                    val userId = providedUserId ?: session.user?.id ?: return@LaunchedEffect
-                    val freshProfile = Supabase.fetchProfile(userId)
+        }
+
+        LaunchedEffect(targetUserId) {
+            if (targetUserId.isBlank()) {
+                isLoading = false
+                return@LaunchedEffect
+            }
+            try {
+                val freshProfile = Supabase.fetchProfile(targetUserId)
+                if (freshProfile != null) {
                     profile = freshProfile
-                    if (freshProfile != null) {
-                        com.nephclick.eyefield.utils.PersistentCache.saveString("cached_profile_$userId", kotlinx.serialization.json.Json.encodeToString(com.nephclick.eyefield.models.Profile.serializer(), freshProfile))
-                    }
-                    business = Supabase.fetchBusiness(userId)
-                    userProducts = Supabase.fetchProductsByUser(userId)
-                } catch (e: Exception) {
-                    println("Error fetching profile: ${e.message}")
-                } finally {
-                    isLoading = false
+                    com.nephclick.eyefield.utils.PersistentCache.saveString("profile_visited_$targetUserId", "true")
                 }
-            } else if (providedUserId != null) {
-                try {
-                    val freshProfile = Supabase.fetchProfile(providedUserId)
-                    profile = freshProfile
-                    if (freshProfile != null) {
-                        com.nephclick.eyefield.utils.PersistentCache.saveString("cached_profile_$providedUserId", kotlinx.serialization.json.Json.encodeToString(com.nephclick.eyefield.models.Profile.serializer(), freshProfile))
-                    }
-                    business = Supabase.fetchBusiness(providedUserId)
-                    userProducts = Supabase.fetchProductsByUser(providedUserId)
-                } catch (e: Exception) {
-                    println("Error fetching profile: ${e.message}")
-                } finally {
-                    isLoading = false
-                }
-            } else {
+            } catch (e: Exception) {
+                println("Error fetching profile: ${e.message}")
+            } finally {
                 isLoading = false
             }
-        }
 
-        val isOwnProfile = session?.user?.id == profile?.id
-
-        LaunchedEffect(profile) {
-            if (profile != null) {
+            // Load secondary profile sections in parallel so they update smoothly on top of cached data
+            launch {
+                try {
+                    val freshBusiness = Supabase.fetchBusiness(targetUserId)
+                    if (freshBusiness != null) business = freshBusiness
+                } catch (_: Exception) {}
+            }
+            launch {
+                try {
+                    userEchoes = Supabase.fetchUserPosts(targetUserId)
+                } catch (_: Exception) {}
+            }
+            launch {
+                try {
+                    userProducts = Supabase.fetchProductsByUser(targetUserId)
+                } catch (_: Exception) {}
+            }
+            launch {
+                try {
+                    followersList = Supabase.fetchFollowers(targetUserId)
+                } catch (_: Exception) {}
+            }
+            launch {
+                try {
+                    followingList = Supabase.fetchFollowing(targetUserId)
+                } catch (_: Exception) {}
+            }
+            launch {
                 val currentUserId = session?.user?.id
-                if (currentUserId != null && currentUserId != profile!!.id) {
-                    isFollowingMainProfile = Supabase.checkIsFollowing(currentUserId, profile!!.id)
+                if (currentUserId != null && currentUserId != targetUserId) {
+                    try {
+                        val following = Supabase.checkIsFollowing(currentUserId, targetUserId)
+                        isFollowingMainProfile = following
+                        com.nephclick.eyefield.utils.PersistentCache.saveString(
+                            "is_following_${currentUserId}_$targetUserId",
+                            following.toString()
+                        )
+                    } catch (_: Exception) {}
                 }
-                userEchoes = Supabase.fetchUserPosts(profile!!.id)
-                followersList = Supabase.fetchFollowers(profile!!.id)
-                followingList = Supabase.fetchFollowing(profile!!.id)
-                if (isOwnProfile == true) {
-                    val savedIds = Supabase.fetchSavedPosts(profile!!.id).map { it.postId }
-                    userSavedEchoes = savedIds.mapNotNull { Supabase.fetchPostById(it) }
+            }
+            if (session?.user?.id == targetUserId) {
+                launch {
+                    try {
+                        val savedIds = Supabase.fetchSavedPosts(targetUserId).map { it.postId }
+                        val freshSaved = savedIds.mapNotNull { Supabase.fetchPostById(it) }
+                        val mergedSaved = (freshSaved + userSavedEchoes)
+                            .distinctBy { it.id }
+                            .filter { it.id in savedIds.toSet() }
+                            .sortedByDescending { it.createdAt ?: "" }
+                        userSavedEchoes = mergedSaved
+                        Supabase.saveCachedUserSavedPosts(targetUserId, mergedSaved)
+                    } catch (_: Exception) {}
                 }
             }
         }
 
-        val tabs = if (isOwnProfile == true || profile == null) listOf(stringResource(Res.string.echoes), stringResource(Res.string.shop), stringResource(Res.string.saved)) else listOf(stringResource(Res.string.echoes), stringResource(Res.string.shop))
-        val isAdmin = userEmail == "nephclick@gmail.com" || userEmail == "eyefieldholybusiness@gmail.com"
+        val tabs = if (isOwnProfile || profile == null) listOf(stringResource(Res.string.echoes), stringResource(Res.string.shop), stringResource(Res.string.saved)) else listOf(stringResource(Res.string.echoes), stringResource(Res.string.shop))
+        val isAdmin = com.nephclick.eyefield.utils.AdminAccess.isAdminEmail(userEmail)
         val isComplete = profile != null && !profile?.fullName.isNullOrBlank() && !profile?.phoneNumber.isNullOrBlank() && profile?.avatarUrl != null
 
-        if (isLoading) {
+        if (isLoading && profile == null) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
             }
@@ -220,37 +314,14 @@ class ProfileScreen(val providedUserId: String? = null) : Screen {
                             modifier = Modifier
                                 .align(Alignment.BottomStart)
                                 .padding(start = 24.dp)
-                                .size(100.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.secondary)
-                                .border(4.dp, MaterialTheme.colorScheme.background, CircleShape)
-                                .clickable { if (profile?.avatarUrl != null) showFullScreenAvatar = true },
-                            contentAlignment = Alignment.Center
                         ) {
-                            if (profile?.avatarUrl != null) {
-                                SubcomposeAsyncImage(
-                                    model = profile!!.avatarUrl!!,
-                                    contentDescription = stringResource(Res.string.profile),
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize(),
-                                    loading = { CircularProgressIndicator(modifier = Modifier.align(Alignment.Center).size(24.dp)) },
-                                    error = {
-                                        Image(
-                                            painter = painterResource(Res.drawable.user),
-                                            contentDescription = stringResource(Res.string.profile),
-                                            modifier = Modifier.size(60.dp),
-                                            colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.onBackground)
-                                        )
-                                    }
-                                )
-                            } else {
-                                Image(
-                                    painter = painterResource(Res.drawable.user),
-                                    contentDescription = stringResource(Res.string.profile),
-                                    modifier = Modifier.size(60.dp),
-                                    colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.onBackground)
-                                )
-                            }
+                            UserAvatar(
+                                avatarUrl = profile?.avatarUrl,
+                                name = profile?.displayName() ?: "User",
+                                size = 100.dp,
+                                border = BorderStroke(4.dp, MaterialTheme.colorScheme.background),
+                                onClick = { if (profile?.avatarUrl != null) showFullScreenAvatar = true }
+                            )
                         }
 
                         // Action Buttons (Right Side)
@@ -344,7 +415,7 @@ class ProfileScreen(val providedUserId: String? = null) : Screen {
                 item {
                     Column(modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)) {
                         Text(
-                            text = profile?.fullName ?: stringResource(Res.string.anonymous),
+                            text = profile?.displayName() ?: stringResource(Res.string.anonymous),
                             style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Black),
                             color = MaterialTheme.colorScheme.onBackground
                         )
@@ -488,11 +559,15 @@ class ProfileScreen(val providedUserId: String? = null) : Screen {
                 }
 
                 // Tab Content
+                val currentUidForSaved = session?.user?.id ?: ""
+                val savedCartIdsList = if (currentUidForSaved.isNotBlank()) Supabase.getSavedCartProductIds(currentUidForSaved) else emptySet()
+                val savedCartProductsList = (Supabase.cachedProducts ?: emptyList()).filter { it.id in savedCartIdsList }
+
                 when (selectedTabIndex) {
                     0 -> {
                         if (userEchoes.isEmpty()) {
                             item {
-                                Box(modifier = Modifier.fillMaxWidth().height(400.dp).padding(24.dp), contentAlignment = Alignment.Center) {
+                                Box(modifier = Modifier.fillMaxWidth().heightIn(min = 240.dp).padding(24.dp), contentAlignment = Alignment.Center) {
                                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                         Image(painterResource(Res.drawable.smile_plus), contentDescription = stringResource(Res.string.post_echo), modifier = Modifier.size(64.dp).clickable { /* action */ }, colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.primary))
                                         Spacer(modifier = Modifier.height(16.dp))
@@ -520,6 +595,26 @@ class ProfileScreen(val providedUserId: String? = null) : Screen {
                                         rowItems.forEach { post ->
                                             Box(modifier = Modifier.weight(1f)) {
                                                 PostCardGrid(post = post, onClick = { fullscreenEchoPost = post })
+                                                if (isOwnProfile) {
+                                                    Surface(
+                                                        shape = CircleShape,
+                                                        color = Color(0xFFEF4444).copy(alpha = 0.88f),
+                                                        modifier = Modifier
+                                                            .align(Alignment.TopEnd)
+                                                            .padding(6.dp)
+                                                            .size(26.dp)
+                                                            .clickable { profilePendingDelete = "post" to post.id }
+                                                    ) {
+                                                        Box(contentAlignment = Alignment.Center) {
+                                                            Icon(
+                                                                imageVector = com.nephclick.eyefield.ui.components.AppIcons.Trash,
+                                                                contentDescription = stringResource(Res.string.delete_post),
+                                                                tint = Color.White,
+                                                                modifier = Modifier.size(13.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                         repeat(gridColumns - rowItems.size) {
@@ -533,7 +628,7 @@ class ProfileScreen(val providedUserId: String? = null) : Screen {
                     1 -> {
                         if (userProducts.isEmpty()) {
                             item {
-                                Box(modifier = Modifier.fillMaxWidth().height(400.dp).padding(24.dp), contentAlignment = Alignment.Center) {
+                                Box(modifier = Modifier.fillMaxWidth().heightIn(min = 240.dp).padding(24.dp), contentAlignment = Alignment.Center) {
                                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                         Image(painterResource(Res.drawable.sell), contentDescription = stringResource(Res.string.make_sell), modifier = Modifier.size(64.dp).clickable { navigator.push(com.nephclick.eyefield.ui.home.CreateProductScreen()) }, colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.primary))
                                         Spacer(modifier = Modifier.height(16.dp))
@@ -560,6 +655,26 @@ class ProfileScreen(val providedUserId: String? = null) : Screen {
                                             ) {
                                                 navigator.push(com.nephclick.eyefield.ui.home.ProductDetailsScreen(p.id))
                                             }
+                                            if (isOwnProfile) {
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = Color(0xFFEF4444).copy(alpha = 0.88f),
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopEnd)
+                                                        .padding(6.dp)
+                                                        .size(28.dp)
+                                                        .clickable { profilePendingDelete = "product" to p.id }
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Icon(
+                                                            imageVector = com.nephclick.eyefield.ui.components.AppIcons.Trash,
+                                                            contentDescription = stringResource(Res.string.delete_product),
+                                                            tint = Color.White,
+                                                            modifier = Modifier.size(14.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                     if (rowItems.size == 1) {
@@ -570,23 +685,75 @@ class ProfileScreen(val providedUserId: String? = null) : Screen {
                         }
                     }
                     2 -> {
-                        if (userSavedEchoes.isEmpty()) {
+                        val uid = currentUidForSaved
+                        val savedCartProducts = savedCartProductsList
+
+                        if (userSavedEchoes.isEmpty() && savedCartProducts.isEmpty()) {
                             item {
-                                Box(modifier = Modifier.fillMaxWidth().height(400.dp).padding(24.dp), contentAlignment = Alignment.Center) {
+                                Box(modifier = Modifier.fillMaxWidth().heightIn(min = 240.dp).padding(24.dp), contentAlignment = Alignment.Center) {
                                     Text(stringResource(Res.string.saved_nothing_yet), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
                         } else {
-                            item { Spacer(modifier = Modifier.height(16.dp)) }
-                            if (gridColumns == 1) {
-                                items(userSavedEchoes.size) { index ->
-                                    val post = userSavedEchoes[index]
-                                    Box(modifier = Modifier.padding(horizontal = 24.dp)) {
-                                        PostCardMini(post = post, onClick = { fullscreenEchoPost = post })
+                            if (savedCartProducts.isNotEmpty()) {
+                                item {
+                                    Text(
+                                        text = stringResource(Res.string.saved_cart),
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onBackground,
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                                    )
+                                }
+                                val chunkedCart = savedCartProducts.chunked(2)
+                                items(chunkedCart.size) { idx ->
+                                    val rowItems = chunkedCart[idx]
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        rowItems.forEach { p ->
+                                            Box(modifier = Modifier.weight(1f)) {
+                                                ProductCardMini(
+                                                    title = p.name,
+                                                    price = p.currentPrice.toString(),
+                                                    currency = p.currency,
+                                                    mediaUrl = p.mediaUrls.firstOrNull(),
+                                                    isLimitedEdition = p.isLimitedEdition
+                                                ) {
+                                                    navigator.push(com.nephclick.eyefield.ui.home.ProductDetailsScreen(p.id))
+                                                }
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = Color.Black.copy(alpha = 0.65f),
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopEnd)
+                                                        .padding(6.dp)
+                                                        .size(28.dp)
+                                                        .clickable {
+                                                            if (uid.isNotBlank()) {
+                                                                Supabase.toggleSavedCartProduct(uid, p.id)
+                                                                selectedTabIndex = 2
+                                                            }
+                                                        }
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Icon(
+                                                            imageVector = com.nephclick.eyefield.ui.components.AppIcons.Close,
+                                                            contentDescription = stringResource(Res.string.unsave),
+                                                            tint = Color.White,
+                                                            modifier = Modifier.size(14.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if (rowItems.size == 1) Spacer(modifier = Modifier.weight(1f))
                                     }
                                 }
-                            } else {
-                                val chunkedSaved = userSavedEchoes.chunked(gridColumns)
+                            }
+                            if (userSavedEchoes.isNotEmpty()) {
+                                item { Spacer(modifier = Modifier.height(12.dp)) }
+                                val chunkedSaved = userSavedEchoes.chunked(gridColumns.coerceAtLeast(2))
                                 items(chunkedSaved.size) { index ->
                                     val rowItems = chunkedSaved[index]
                                     Row(
@@ -596,9 +763,34 @@ class ProfileScreen(val providedUserId: String? = null) : Screen {
                                         rowItems.forEach { post ->
                                             Box(modifier = Modifier.weight(1f)) {
                                                 PostCardGrid(post = post, onClick = { fullscreenEchoPost = post })
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = Color.Black.copy(alpha = 0.65f),
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopEnd)
+                                                        .padding(6.dp)
+                                                        .size(26.dp)
+                                                        .clickable {
+                                                            userSavedEchoes = userSavedEchoes.filter { it.id != post.id }
+                                                            if (uid.isNotBlank()) {
+                                                                coroutineScope.launch {
+                                                                    try { Supabase.toggleSave(post.id, uid) } catch (_: Exception) {}
+                                                                }
+                                                            }
+                                                        }
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Icon(
+                                                            imageVector = com.nephclick.eyefield.ui.components.AppIcons.Close,
+                                                            contentDescription = stringResource(Res.string.unsave),
+                                                            tint = Color.White,
+                                                            modifier = Modifier.size(13.dp)
+                                                        )
+                                                    }
+                                                }
                                             }
                                         }
-                                        repeat(gridColumns - rowItems.size) {
+                                        repeat(gridColumns.coerceAtLeast(2) - rowItems.size) {
                                             Spacer(modifier = Modifier.weight(1f))
                                         }
                                     }
@@ -633,6 +825,15 @@ class ProfileScreen(val providedUserId: String? = null) : Screen {
         }
         
         if (showFollowersPopup) {
+            var followersSearchQuery by remember { mutableStateOf("") }
+            val filteredFollowers = remember(followersList, followersSearchQuery) {
+                if (followersSearchQuery.isBlank()) followersList
+                else followersList.filter {
+                    it.displayName().contains(followersSearchQuery, ignoreCase = true) ||
+                        (it.fullName?.contains(followersSearchQuery, ignoreCase = true) == true) ||
+                        (it.username?.contains(followersSearchQuery, ignoreCase = true) == true)
+                }
+            }
             ModalBottomSheet(
                 onDismissRequest = { showFollowersPopup = false },
                 containerColor = MaterialTheme.colorScheme.background,
@@ -642,16 +843,27 @@ class ProfileScreen(val providedUserId: String? = null) : Screen {
                     Text(stringResource(Res.string.followers), style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.onBackground)
                     Spacer(modifier = Modifier.height(16.dp))
                     OutlinedTextField(
-                        value = "",
-                        onValueChange = {},
-                        placeholder = { Text(stringResource(Res.string.search_followers)) },
+                        value = followersSearchQuery,
+                        onValueChange = { followersSearchQuery = it },
+                        placeholder = { Text(stringResource(Res.string.search_followers), color = MaterialTheme.colorScheme.onSurfaceVariant) },
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(24.dp)
+                        singleLine = true,
+                        shape = RoundedCornerShape(24.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            focusedTextColor = MaterialTheme.colorScheme.onBackground,
+                            unfocusedTextColor = MaterialTheme.colorScheme.onBackground,
+                            focusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
+                        )
                     )
                     Spacer(modifier = Modifier.height(16.dp))
                     LazyColumn(modifier = Modifier.fillMaxSize()) {
-                        items(followersList.size) { index ->
-                            val userProfile = followersList[index]
+                        items(filteredFollowers.size) { index ->
+                            val userProfile = filteredFollowers[index]
                             UserListItem(
                                 userProfile = userProfile,
                                 currentUserId = session?.user?.id,
@@ -666,6 +878,15 @@ class ProfileScreen(val providedUserId: String? = null) : Screen {
         }
 
         if (showFollowingPopup) {
+            var followingSearchQuery by remember { mutableStateOf("") }
+            val filteredFollowing = remember(followingList, followingSearchQuery) {
+                if (followingSearchQuery.isBlank()) followingList
+                else followingList.filter {
+                    it.displayName().contains(followingSearchQuery, ignoreCase = true) ||
+                        (it.fullName?.contains(followingSearchQuery, ignoreCase = true) == true) ||
+                        (it.username?.contains(followingSearchQuery, ignoreCase = true) == true)
+                }
+            }
             ModalBottomSheet(
                 onDismissRequest = { showFollowingPopup = false },
                 containerColor = MaterialTheme.colorScheme.background,
@@ -675,16 +896,27 @@ class ProfileScreen(val providedUserId: String? = null) : Screen {
                     Text(stringResource(Res.string.following), style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.onBackground)
                     Spacer(modifier = Modifier.height(16.dp))
                     OutlinedTextField(
-                        value = "",
-                        onValueChange = {},
-                        placeholder = { Text(stringResource(Res.string.search_following)) },
+                        value = followingSearchQuery,
+                        onValueChange = { followingSearchQuery = it },
+                        placeholder = { Text(stringResource(Res.string.search_following), color = MaterialTheme.colorScheme.onSurfaceVariant) },
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(24.dp)
+                        singleLine = true,
+                        shape = RoundedCornerShape(24.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            focusedTextColor = MaterialTheme.colorScheme.onBackground,
+                            unfocusedTextColor = MaterialTheme.colorScheme.onBackground,
+                            focusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
+                        )
                     )
                     Spacer(modifier = Modifier.height(16.dp))
                     LazyColumn(modifier = Modifier.fillMaxSize()) {
-                        items(followingList.size) { index ->
-                            val userProfile = followingList[index]
+                        items(filteredFollowing.size) { index ->
+                            val userProfile = filteredFollowing[index]
                             UserListItem(
                                 userProfile = userProfile,
                                 currentUserId = session?.user?.id,
@@ -723,9 +955,20 @@ class ProfileScreen(val providedUserId: String? = null) : Screen {
                                 }
                             }
                         },
-                        placeholder = { Text(stringResource(Res.string.search_users_app)) },
+                        placeholder = { Text(stringResource(Res.string.search_users_app), color = MaterialTheme.colorScheme.onSurfaceVariant) },
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(24.dp)
+                        singleLine = true,
+                        shape = RoundedCornerShape(24.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            focusedTextColor = MaterialTheme.colorScheme.onBackground,
+                            unfocusedTextColor = MaterialTheme.colorScheme.onBackground,
+                            focusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
+                        )
                     )
                     
                     Spacer(modifier = Modifier.height(16.dp))
@@ -784,29 +1027,7 @@ class ProfileScreen(val providedUserId: String? = null) : Screen {
             },
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
-                contentAlignment = Alignment.Center
-            ) {
-                if (userProfile.avatarUrl != null) {
-                    SubcomposeAsyncImage(
-                        model = userProfile.avatarUrl,
-                        contentDescription = stringResource(Res.string.avatar),
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    Image(
-                        painterResource(Res.drawable.user),
-                        contentDescription = stringResource(Res.string.user),
-                        modifier = Modifier.size(24.dp),
-                        colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.onSurfaceVariant)
-                    )
-                }
-            }
+            UserAvatar(avatarUrl = userProfile.avatarUrl, name = userProfile.displayName(), size = 40.dp)
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(userProfile.fullName ?: stringResource(Res.string.anonymous), style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold))
@@ -976,16 +1197,7 @@ class ProfileScreen(val providedUserId: String? = null) : Screen {
                         },
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (postProfile?.avatarUrl != null) {
-                        AsyncImage(
-                            model = postProfile!!.avatarUrl,
-                            contentDescription = stringResource(Res.string.profile),
-                            modifier = Modifier.size(40.dp).clip(CircleShape),
-                            contentScale = ContentScale.Crop
-                        )
-                    } else {
-                        Box(modifier = Modifier.size(40.dp).clip(CircleShape).background(Color.Gray))
-                    }
+                    UserAvatar(avatarUrl = postProfile?.avatarUrl, name = postProfile?.displayName(), size = 40.dp)
                     Spacer(modifier = Modifier.width(12.dp))
                     Text(postProfile?.fullName ?: stringResource(Res.string.loading), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White)
                 }
@@ -1080,11 +1292,7 @@ class ProfileScreen(val providedUserId: String? = null) : Screen {
                                 var userProfile by remember { mutableStateOf<Profile?>(null) }
                                 LaunchedEffect(comment.userId) { userProfile = Supabase.fetchProfile(comment.userId) }
                                 Row(modifier = Modifier.fillMaxWidth()) {
-                                    if (userProfile?.avatarUrl != null) {
-                                        AsyncImage(model = userProfile!!.avatarUrl, contentDescription = null, modifier = Modifier.size(32.dp).clip(CircleShape), contentScale = ContentScale.Crop)
-                                    } else {
-                                        Box(modifier = Modifier.size(32.dp).clip(CircleShape).background(Color.Gray))
-                                    }
+                                    UserAvatar(avatarUrl = userProfile?.avatarUrl, name = userProfile?.displayName() ?: userProfile?.username, size = 32.dp)
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Column {
                                         Text("@${userProfile?.username ?: "..."}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)

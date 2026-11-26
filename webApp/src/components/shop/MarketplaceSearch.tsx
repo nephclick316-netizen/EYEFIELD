@@ -46,6 +46,7 @@ const MarketplaceSearch: React.FC<MarketplaceSearchProps> = ({
   placeholder
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [isFilterOpen, setIsFilterOpen] = useState(false);
 
   return (
     <div className="space-y-4">
@@ -75,7 +76,7 @@ const MarketplaceSearch: React.FC<MarketplaceSearchProps> = ({
           >
             {isVisualSearching ? <Loader2 size={20} className="animate-spin" /> : <Camera size={20} />}
           </Button>
-          <Popover>
+          <Popover open={isFilterOpen} onOpenChange={setIsFilterOpen}>
             <PopoverTrigger asChild>
               <Button variant="ghost" size="icon" className={`h-10 w-10 rounded-xl transition-colors ${activeCategory !== "All" || priceRange[1] < dynamicMaxPrice ? "text-accent bg-accent/10" : "text-muted-foreground hover:text-accent hover:bg-accent/5"}`}>
                 <SlidersHorizontal size={20} />
@@ -121,11 +122,15 @@ const MarketplaceSearch: React.FC<MarketplaceSearchProps> = ({
                   <Button 
                     variant="outline" 
                     className="flex-1 rounded-xl h-10 text-xs font-bold border-gray-100 dark:border-white/10"
-                    onClick={onReset}
+                    onClick={() => {
+                      onReset();
+                      setIsFilterOpen(false);
+                    }}
                   >
                     Reset
                   </Button>
                   <Button 
+                    onClick={() => setIsFilterOpen(false)}
                     className="flex-1 rounded-xl h-10 text-xs font-bold bg-accent hover:bg-accent/90 text-white"
                   >
                     Apply

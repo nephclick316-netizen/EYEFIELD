@@ -1,6 +1,7 @@
 package com.nephclick.eyefield.ui.home
 
 import androidx.compose.foundation.background
+import com.nephclick.eyefield.ui.adaptive.rememberAdaptive
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -31,6 +32,7 @@ import kotlinx.coroutines.launch
 import com.nephclick.eyefield.Supabase
 import com.nephclick.eyefield.models.Product
 import com.nephclick.eyefield.models.ProductReview
+import com.nephclick.eyefield.ui.components.UserAvatar
 import com.nephclick.eyefield.models.Profile
 import io.github.jan.supabase.auth.auth
 import coil3.compose.AsyncImage
@@ -89,6 +91,13 @@ class ProductDetailsScreen(val productId: String) : Screen {
         var selectedRating by remember { mutableStateOf(5) }
         
         var showDeleteProductConfirm by remember { mutableStateOf(false) }
+        var productDeleteError by remember { mutableStateOf<String?>(null) }
+        val productDeleteFailedStr = stringResource(Res.string.delete_failed)
+        // Owner can edit + delete; admins can delete any product (moderation).
+        val isProductOwner = product?.sellerId?.let { sid ->
+            com.nephclick.eyefield.utils.AdminAccess.currentUserId().let { it.isNotBlank() && it.equals(sid, ignoreCase = true) }
+        } ?: false
+        val canDeleteProduct = com.nephclick.eyefield.utils.rememberCanModerate(product?.sellerId) && product != null
         var isDeleting by remember { mutableStateOf(false) }
         val jumpAnimation by animateFloatAsState(
             targetValue = if (isDeleting) -50f else 0f,
@@ -128,20 +137,34 @@ class ProductDetailsScreen(val productId: String) : Screen {
                                 expanded = expandedMenu,
                                 onDismissRequest = { expandedMenu = false }
                             ) {
-                                val currentUserId = com.nephclick.eyefield.utils.GlobalState.currentUser.value?.id
-                                if (currentUserId != null && currentUserId == product?.sellerId) {
+                                if (isProductOwner) {
                                     androidx.compose.material3.DropdownMenuItem(
                                         text = { Text(stringResource(Res.string.edit_product_menu)) },
-                                        onClick = { expandedMenu = false }
-                                    )
-                                    androidx.compose.material3.DropdownMenuItem(
-                                        text = { Text(stringResource(Res.string.delete_product_menu)) },
                                         onClick = {
                                             expandedMenu = false
-                                            navigator.pop()
+                                            product?.id?.let { navigator.push(CreateProductScreen(productIdToEdit = it)) }
                                         }
                                     )
-                                } else {
+                                }
+                                if (canDeleteProduct) {
+                                    androidx.compose.material3.DropdownMenuItem(
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = com.nephclick.eyefield.ui.components.AppIcons.Trash,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        },
+                                        text = { Text(stringResource(Res.string.delete_product_menu), color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold) },
+                                        onClick = {
+                                            expandedMenu = false
+                                            productDeleteError = null
+                                            showDeleteProductConfirm = true
+                                        }
+                                    )
+                                }
+                                if (!isProductOwner) {
                                     androidx.compose.material3.DropdownMenuItem(
                                         text = { Text(stringResource(Res.string.report_product_menu)) },
                                         onClick = {
@@ -160,14 +183,95 @@ class ProductDetailsScreen(val productId: String) : Screen {
                         tonalElevation = 8.dp,
                         shadowElevation = 8.dp
                     ) {
-                        Box(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-                            Button(
-                                onClick = { /* Handle chat */ },
-                                modifier = Modifier.fillMaxWidth().height(56.dp),
+                        val currentUid = Supabase.client.auth.currentSessionOrNull()?.user?.id
+                        var isSavedInCart by remember(product?.id, currentUid) {
+                            mutableStateOf(
+                                if (currentUid != null && product?.id != null) {
+                                    product!!.id in Supabase.getSavedCartProductIds(currentUid)
+                                } else false
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    val pId = product?.id ?: return@OutlinedButton
+                                    if (currentUid == null) {
+                                        navigator.push(com.nephclick.eyefield.ui.auth.LoginScreen())
+                                    } else {
+                                        isSavedInCart = Supabase.toggleSavedCartProduct(currentUid, pId)
+                                    }
+                                },
+                                modifier = Modifier.weight(1f).height(56.dp),
                                 shape = RoundedCornerShape(28.dp),
                                 enabled = product != null
                             ) {
-                                Text(stringResource(Res.string.chat_with_seller), style = MaterialTheme.typography.titleMedium, color = Color.White)
+                                Text(
+                                    text = if (isSavedInCart) stringResource(Res.string.saved_in_cart) else stringResource(Res.string.save_to_cart),
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    maxLines = 1
+                                )
+                            }
+                            val inquiryPhraseTemplate = stringResource(Res.string.product_inquiry_phrase)
+                            val targetCurrencyForChat = com.nephclick.eyefield.utils.GlobalState.selectedCurrency.value
+                            Button(
+                                onClick = {
+                                    val pItem = product
+                                    val sellerId = pItem?.sellerId
+                                    if (pItem != null && sellerId != null) {
+                                        if (currentUid == null) {
+                                            navigator.push(com.nephclick.eyefield.ui.auth.LoginScreen())
+                                        } else {
+                                            coroutineScope.launch {
+                                                val sellerProfile = Supabase.fetchProfile(sellerId)
+                                                val room = Supabase.createOrGetChatRoom(currentUid, sellerId)
+                                                if (sellerProfile != null && room != null) {
+                                                    // Always force Normal Mode (NOT Privacy Mode) for seller conversations
+                                                    com.nephclick.eyefield.utils.PersistentCache.saveString("privacy_mode_${room.id}", "false")
+                                                    com.nephclick.eyefield.utils.PersistentCache.saveString("privacy_mode_user_${sellerId}", "false")
+                                                    Supabase.setRoomPrivacyMode(room.id, currentUid, false)
+
+                                                    val priceFormatted = com.nephclick.eyefield.utils.CurrencyConverter.formatConverted(
+                                                        pItem.currentPrice,
+                                                        pItem.currency,
+                                                        targetCurrencyForChat
+                                                    )
+                                                    val thumb = pItem.mediaUrls.firstOrNull() ?: ""
+                                                    val safeName = pItem.name.replace("|", " ").replace("]", "")
+                                                    val phrase = inquiryPhraseTemplate.replace("%s", pItem.name)
+                                                    val inquiryMsg = com.nephclick.eyefield.models.ChatMessage(
+                                                        id = com.nephclick.eyefield.models.generateUUID(),
+                                                        roomId = room.id,
+                                                        senderId = currentUid,
+                                                        text = "[PRODUCT_INQUIRY:${pItem.id}|$safeName|$priceFormatted|$thumb]\n$phrase",
+                                                        createdAt = com.nephclick.eyefield.models.getIsoTimestamp()
+                                                    )
+                                                    try { Supabase.sendMessage(inquiryMsg) } catch (_: Exception) {}
+                                                    navigator.push(com.nephclick.eyefield.ui.chat.ChatDetailScreen(room.id, sellerProfile, forceNormalMode = true))
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.weight(1.2f).height(56.dp),
+                                shape = RoundedCornerShape(28.dp),
+                                enabled = product != null
+                            ) {
+                                Text(stringResource(Res.string.chat_with_seller), style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = Color.White, maxLines = 1)
+                            }
+                        }
+                        if (canDeleteProduct) {
+                            TextButton(
+                                onClick = {
+                                    productDeleteError = null
+                                    showDeleteProductConfirm = true
+                                },
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+                            ) {
+                                Text(stringResource(Res.string.delete_product), color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -215,23 +319,27 @@ class ProductDetailsScreen(val productId: String) : Screen {
                         var selectedImageIndex by remember { mutableStateOf(0) }
                         val mainImageUrl = p.mediaUrls.getOrNull(selectedImageIndex) ?: p.mediaUrls.first()
 
+                        val adaptive = rememberAdaptive()
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .wrapContentHeight()
-                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .background(MaterialTheme.colorScheme.surfaceVariant),
+                            contentAlignment = Alignment.Center
                         ) {
                             AsyncImage(
                                 model = mainImageUrl,
                                 contentDescription = "Product Image",
-                                contentScale = ContentScale.FillWidth,
-                                modifier = Modifier.fillMaxWidth().wrapContentHeight().clickable { fullScreenImageUrl = mainImageUrl }
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxWidth().heightIn(max = adaptive.height * 0.6f).clickable { fullScreenImageUrl = mainImageUrl }
                             )
 
                             if (p.mediaUrls.size > 1) {
                                 Row(
                                     modifier = Modifier
                                         .align(Alignment.BottomStart)
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState())
                                         .padding(16.dp),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
@@ -293,12 +401,14 @@ class ProductDetailsScreen(val productId: String) : Screen {
                                 modifier = Modifier.weight(1f)
                             )
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (currentUserId != null && currentUserId == p.sellerId) {
+                                if (isProductOwner) {
                                     IconButton(onClick = { 
                                         navigator.push(CreateProductScreen(productIdToEdit = p.id))
                                     }) {
                                         Image(painterResource(Res.drawable.compose), contentDescription="Edit", modifier = Modifier.size(24.dp), colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.primary))
                                     }
+                                }
+                                if (canDeleteProduct) {
                                     IconButton(onClick = { showDeleteProductConfirm = true }) {
                                         Image(painterResource(Res.drawable.recycle_bin), contentDescription="Delete", modifier = Modifier.size(24.dp), colorFilter = ColorFilter.tint(Color.Red))
                                     }
@@ -323,32 +433,42 @@ class ProductDetailsScreen(val productId: String) : Screen {
                         }
 
                         if (showDeleteProductConfirm) {
-                            AlertDialog(
-                                onDismissRequest = { showDeleteProductConfirm = false },
-                                title = { Text(stringResource(Res.string.delete_product)) },
-                                text = { Text(stringResource(Res.string.delete_product_confirm)) },
-                                confirmButton = {
-                                    TextButton(onClick = { 
-                                        coroutineScope.launch {
-                                            isDeleting = true
-                                            kotlinx.coroutines.delay(300) // jump up and down animation wait
-                                            isDeleting = false
-                                            Supabase.deleteProduct(p.id)
+                            com.nephclick.eyefield.ui.components.ConfirmDeleteDialog(
+                                title = stringResource(Res.string.delete_product),
+                                message = stringResource(Res.string.delete_product_confirm),
+                                isWorking = isDeleting,
+                                errorMessage = productDeleteError,
+                                onConfirm = {
+                                    coroutineScope.launch {
+                                        isDeleting = true
+                                        productDeleteError = null
+                                        val ok = Supabase.deleteProduct(p.id)
+                                        isDeleting = false
+                                        if (ok) {
+                                            com.nephclick.eyefield.utils.GlobalState.hiddenProductIds.value =
+                                                com.nephclick.eyefield.utils.GlobalState.hiddenProductIds.value + p.id
                                             showDeleteProductConfirm = false
                                             navigator.pop()
+                                        } else {
+                                            productDeleteError = productDeleteFailedStr
                                         }
-                                    }) { Text(stringResource(Res.string.delete), color = Color.Red) }
+                                    }
                                 },
-                                dismissButton = {
-                                    TextButton(onClick = { showDeleteProductConfirm = false }) { Text(stringResource(Res.string.cancel)) }
-                                }
+                                onDismiss = { showDeleteProductConfirm = false; productDeleteError = null }
                             )
                         }
 
-                        // Prices
+                        // Prices (synced with user's selected currency and decimal precision)
+                        val selectedCurrency = com.nephclick.eyefield.utils.GlobalState.selectedCurrency.value
+                        val liveRates = com.nephclick.eyefield.utils.GlobalState.liveUgxRates.value
                         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             Text(
-                                text = "${p.currency} ${formatPrice(p.currentPrice)}",
+                                text = com.nephclick.eyefield.utils.CurrencyConverter.formatConverted(
+                                    amount = p.currentPrice,
+                                    fromCurrency = p.currency,
+                                    toCurrency = selectedCurrency,
+                                    liveRates = liveRates
+                                ),
                                 style = MaterialTheme.typography.headlineMedium.copy(
                                     fontWeight = FontWeight.Black,
                                     color = MaterialTheme.colorScheme.primary
@@ -358,7 +478,12 @@ class ProductDetailsScreen(val productId: String) : Screen {
                             val regularPrice = p.regularPrice
                             if (regularPrice != null && regularPrice > 0.0) {
                                 Text(
-                                    text = "${p.currency} ${formatPrice(regularPrice)}",
+                                    text = com.nephclick.eyefield.utils.CurrencyConverter.formatConverted(
+                                        amount = regularPrice,
+                                        fromCurrency = p.currency,
+                                        toCurrency = selectedCurrency,
+                                        liveRates = liveRates
+                                    ),
                                     style = MaterialTheme.typography.titleMedium.copy(
                                         color = Color.Gray,
                                         textDecoration = TextDecoration.LineThrough
@@ -379,19 +504,11 @@ class ProductDetailsScreen(val productId: String) : Screen {
                         // Seller Profile
                         if (seller != null) {
                             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
-                                val avatarUrl = seller?.avatarUrl
-                                if (!avatarUrl.isNullOrBlank()) {
-                                    AsyncImage(
-                                        model = avatarUrl,
-                                        contentDescription = "Seller Avatar",
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.size(40.dp).clip(CircleShape)
-                                    )
-                                } else {
-                                    Box(modifier = Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary)) {
-                                        Text((seller?.fullName?.firstOrNull() ?: seller?.username?.firstOrNull() ?: '?').toString(), color = Color.White, modifier = Modifier.align(Alignment.Center), fontWeight = FontWeight.Bold)
-                                    }
-                                }
+                                UserAvatar(
+                                    avatarUrl = seller?.avatarUrl,
+                                    name = seller?.fullName ?: seller?.username ?: "Seller",
+                                    size = 40.dp
+                                )
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Text(seller?.fullName ?: seller?.username ?: stringResource(Res.string.unknown_user), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
                             }

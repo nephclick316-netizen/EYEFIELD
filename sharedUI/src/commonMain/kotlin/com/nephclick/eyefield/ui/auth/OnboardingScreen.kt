@@ -29,20 +29,14 @@ import kotlinx.coroutines.launch
 import com.nephclick.eyefield.utils.rememberGalleryLauncher
 import com.nephclick.eyefield.utils.cropImage
 import com.nephclick.eyefield.utils.byteArrayToImageBitmap
+import com.nephclick.eyefield.utils.R2Uploader
+import com.nephclick.eyefield.ui.components.IosSlidingPicker
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.Image
-import io.ktor.client.*
-import io.ktor.client.request.*
-import io.ktor.client.statement.*
-import io.ktor.http.*
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import io.ktor.http.content.ByteArrayContent
 import eyefield.sharedui.generated.resources.Res
 import eyefield.sharedui.generated.resources.*
 import org.jetbrains.compose.resources.stringResource
@@ -50,23 +44,32 @@ import org.jetbrains.compose.resources.stringResource
 // Native Country Code Model
 data class Country(val name: String, val code: String, val dialCode: String)
 val allCountries = listOf(
-    Country("United States", "US", "+1"),
-    Country("United Kingdom", "GB", "+44"),
-    Country("Canada", "CA", "+1"),
-    Country("Australia", "AU", "+61"),
+    Country("Burundi", "BI", "+257"),
     Country("DR Congo", "CD", "+243"),
-    Country("Rwanda", "RW", "+250"),
-    Country("Kenya", "KE", "+254"),
-    Country("Uganda", "UG", "+256"),
-    Country("Tanzania", "TZ", "+255"),
     Country("South Africa", "ZA", "+27"),
+    Country("Uganda", "UG", "+256"),
+    Country("Kenya", "KE", "+254"),
+    Country("Tanzania", "TZ", "+255"),
+    Country("Rwanda", "RW", "+250"),
+    Country("Cameroon", "CM", "+237"),
+    Country("Senegal", "SN", "+221"),
+    Country("Ivory Coast", "CI", "+225"),
     Country("Nigeria", "NG", "+234"),
+    Country("Ghana", "GH", "+233"),
+    Country("Sweden", "SE", "+46"),
+    Country("Norway", "NO", "+47"),
+    Country("Denmark", "DK", "+45"),
     Country("France", "FR", "+33"),
     Country("Germany", "DE", "+49"),
+    Country("Belgium", "BE", "+32"),
+    Country("Switzerland", "CH", "+41"),
+    Country("United Kingdom", "GB", "+44"),
+    Country("United States", "US", "+1"),
+    Country("Canada", "CA", "+1"),
+    Country("Australia", "AU", "+61"),
     Country("Japan", "JP", "+81"),
     Country("China", "CN", "+86"),
     Country("India", "IN", "+91")
-    // Note: Easily expandable to 195 countries
 )
 
 class OnboardingScreen(val userEmail: String = "user@example.com") : Screen {
@@ -83,7 +86,6 @@ class OnboardingScreen(val userEmail: String = "user@example.com") : Screen {
         var bio by remember { mutableStateOf("") }
         var dob by remember { mutableStateOf("") }
         var showDatePicker by remember { mutableStateOf(false) }
-        val datePickerState = rememberDatePickerState()
 
         // Step 2 State
         var phoneNumber by remember { mutableStateOf("") }
@@ -101,14 +103,18 @@ class OnboardingScreen(val userEmail: String = "user@example.com") : Screen {
         var businessAddress by remember { mutableStateOf("") }
 
         var avatarBytes by remember { mutableStateOf<ByteArray?>(null) }
+        var selectedAvatarPreset by remember { mutableStateOf<String?>("preset://avatar_1") }
+        var showAvatarPresetSheet by remember { mutableStateOf(false) }
         var pendingCropBytes by remember { mutableStateOf<ByteArray?>(null) }
-        val imagePickerLauncher = rememberGalleryLauncher { bytes -> pendingCropBytes = bytes }
+        val imagePickerLauncher = rememberGalleryLauncher { bytes ->
+            if (bytes != null) {
+                selectedAvatarPreset = null
+                pendingCropBytes = bytes
+            }
+        }
         val coroutineScope = rememberCoroutineScope()
         var isLoading by remember { mutableStateOf(false) }
         var errorMessage by remember { mutableStateOf<String?>(null) }
-        
-        val httpClient = remember { HttpClient() }
-        val platformContext = LocalPlatformContext()
         
         if (pendingCropBytes != null) {
             var scale by remember { mutableStateOf(1f) }
@@ -212,33 +218,18 @@ class OnboardingScreen(val userEmail: String = "user@example.com") : Screen {
                                     errorMessage = null
                                     try {
                                         val session = Supabase.client.auth.currentSessionOrNull()
-                                        val userId = session?.user?.id ?: throw Exception("User not logged in")
+                                        val userId = session?.user?.id
+                                            ?: Supabase.client.auth.currentUserOrNull()?.id
+                                            ?: throw Exception("User not logged in")
                                         
                                         var finalAvatarUrl: String? = null
                                         if (avatarBytes != null) {
-                                            // 1. Get Presigned URL
-                                            val response = httpClient.post("https://fzcoljqdtmkgrswwxkyi.supabase.co/functions/v1/r2-presigned-url") {
-                                                setBody(Json.parseToJsonElement("{\"fileName\":\"avatar_${userId}.jpg\", \"fileType\":\"image/jpeg\"}").toString())
-                                                header(HttpHeaders.ContentType, ContentType.Application.Json)
-                                                header(HttpHeaders.Authorization, "Bearer ${session.accessToken}")
-                                            }
-                                            val json = Json.parseToJsonElement(response.bodyAsText()).jsonObject
-                                            val uploadUrl = json["url"]?.jsonPrimitive?.content
-                                            val publicUrl = json["publicUrl"]?.jsonPrimitive?.content
-                                            
-                                            if (uploadUrl != null && publicUrl != null) {
-                                                // 2. Upload to Cloudflare R2
-                                                val putResponse = httpClient.put(uploadUrl) {
-                                                    setBody(ByteArrayContent(avatarBytes!!, ContentType.Image.JPEG))
-                                                }
-                                                if (putResponse.status.isSuccess()) {
-                                                    finalAvatarUrl = publicUrl
-                                                } else {
-                                                    throw Exception("Failed to upload image: ${putResponse.status}")
-                                                }
-                                            } else {
-                                                throw Exception("Failed to get presigned URL. Edge function error? Response: ${response.bodyAsText()}")
-                                            }
+                                            finalAvatarUrl = R2Uploader.uploadMedia(
+                                                avatarBytes!!,
+                                                "avatar",
+                                                "image/jpeg",
+                                                "jpg"
+                                            ) { _, _ -> }
                                         }
 
                                         val isCompleted = fullName.isNotBlank() && phoneNumber.isNotBlank() && businessName.isNotBlank()
@@ -253,7 +244,7 @@ class OnboardingScreen(val userEmail: String = "user@example.com") : Screen {
                                             country = selectedCountry.name,
                                             phoneNumber = if (phoneNumber.isNotBlank()) "${selectedCountry.dialCode}$phoneNumber" else null,
                                             cityAddress = cityAddress.takeIf { it.isNotBlank() },
-                                            avatarUrl = finalAvatarUrl ?: "https://api.dicebear.com/7.x/avataaars/svg?seed=${username.ifBlank { "user" }}",
+                                            avatarUrl = finalAvatarUrl ?: selectedAvatarPreset ?: "preset://avatar_1",
                                             onboardingCompleted = isCompleted
                                         )
 
@@ -270,12 +261,6 @@ class OnboardingScreen(val userEmail: String = "user@example.com") : Screen {
                                             Supabase.saveBusiness(business)
                                         }
 
-                                        // After onboarding, open the Call Settings to request
-                                        // notification permission (Android) so incoming calls
-                                        // will reliably wake the device. Then navigate to main.
-                                        try {
-                                            com.nephclick.eyefield.utils.openCallSettings(platformContext)
-                                        } catch (_: Throwable) { }
                                         navigator.replaceAll(MainScreen())
                                     } catch (e: Exception) {
                                         errorMessage = "Setup failed: ${e.message}"
@@ -327,7 +312,7 @@ class OnboardingScreen(val userEmail: String = "user@example.com") : Screen {
                         Text(stringResource(Res.string.personal_details), style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Black), color = MaterialTheme.colorScheme.onBackground, modifier = Modifier.fillMaxWidth())
                         Spacer(modifier = Modifier.height(24.dp))
 
-                        // Avatar
+                        // Avatar + Choose Avatar Preset Button
                         Box(
                             modifier = Modifier
                                 .size(100.dp)
@@ -347,11 +332,38 @@ class OnboardingScreen(val userEmail: String = "user@example.com") : Screen {
                                         contentScale = ContentScale.Crop
                                     )
                                 } else {
-                                    Text("✅", style = MaterialTheme.typography.headlineMedium)
+                                    Icon(
+                                        imageVector = com.nephclick.eyefield.ui.components.AppIcons.CheckCircle,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(32.dp)
+                                    )
                                 }
                             } else {
-                                Text("📷", style = MaterialTheme.typography.headlineMedium)
+                                com.nephclick.eyefield.ui.components.UserAvatar(
+                                    avatarUrl = selectedAvatarPreset,
+                                    name = fullName.ifBlank { username },
+                                    size = 100.dp
+                                )
                             }
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                        OutlinedButton(
+                            onClick = { showAvatarPresetSheet = true },
+                            shape = RoundedCornerShape(18.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
+                        ) {
+                            Text(stringResource(Res.string.choose_avatar), style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                        }
+                        if (showAvatarPresetSheet) {
+                            com.nephclick.eyefield.ui.components.AvatarPickerBottomSheet(
+                                selectedPresetId = selectedAvatarPreset,
+                                onSelect = { presetId ->
+                                    selectedAvatarPreset = presetId
+                                    avatarBytes = null
+                                },
+                                onDismiss = { showAvatarPresetSheet = false }
+                            )
                         }
                         Spacer(modifier = Modifier.height(24.dp))
                         
@@ -398,6 +410,7 @@ class OnboardingScreen(val userEmail: String = "user@example.com") : Screen {
                         Text(stringResource(Res.string.age_warning), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.fillMaxWidth().padding(top = 4.dp, start = 8.dp))
                         
                         if (showDatePicker) {
+                            val datePickerState = rememberDatePickerState()
                             DatePickerDialog(
                                 onDismissRequest = { showDatePicker = false },
                                 confirmButton = {
@@ -431,35 +444,37 @@ class OnboardingScreen(val userEmail: String = "user@example.com") : Screen {
                         Text(stringResource(Res.string.location_and_contact), style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Black), color = MaterialTheme.colorScheme.onBackground, modifier = Modifier.fillMaxWidth())
                         Spacer(modifier = Modifier.height(24.dp))
 
-                        // Dedicated Country Dropdown using ExposedDropdownMenuBox
-                        ExposedDropdownMenuBox(
-                            expanded = showCountryDropdown,
-                            onExpandedChange = { showCountryDropdown = it }
-                        ) {
+                        // Country Selector using IosSlidingPicker
+                        Box(modifier = Modifier.fillMaxWidth()) {
                             OutlinedTextField(
-                                value = selectedCountry.name,
+                                value = "${selectedCountry.name} (${selectedCountry.dialCode})",
                                 onValueChange = {},
                                 readOnly = true,
+                                enabled = false,
                                 label = { Text(stringResource(Res.string.country)) },
                                 trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = showCountryDropdown) },
-                                colors = ExposedDropdownMenuDefaults.outlinedTextFieldColors(),
-                                modifier = Modifier.fillMaxWidth().menuAnchor(),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    disabledTextColor = MaterialTheme.colorScheme.onSurface,
+                                    disabledBorderColor = MaterialTheme.colorScheme.outline,
+                                    disabledLeadingIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    disabledTrailingIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    disabledLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    disabledPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                ),
+                                modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(12.dp)
                             )
-                            ExposedDropdownMenu(
-                                expanded = showCountryDropdown,
+                            Box(modifier = Modifier.matchParentSize().clickable { showCountryDropdown = true })
+                        }
+                        if (showCountryDropdown) {
+                            IosSlidingPicker(
+                                title = stringResource(Res.string.country),
+                                items = allCountries,
+                                selectedItem = selectedCountry,
+                                itemLabel = { "${it.name} (${it.dialCode})" },
+                                onItemSelected = { selectedCountry = it },
                                 onDismissRequest = { showCountryDropdown = false }
-                            ) {
-                                allCountries.forEach { country ->
-                                    DropdownMenuItem(
-                                        text = { Text("${country.name} (${country.dialCode})") },
-                                        onClick = {
-                                            selectedCountry = country
-                                            showCountryDropdown = false
-                                        }
-                                    )
-                                }
-                            }
+                            )
                         }
                         
                         Spacer(modifier = Modifier.height(16.dp))
@@ -496,35 +511,37 @@ class OnboardingScreen(val userEmail: String = "user@example.com") : Screen {
                         )
                         Spacer(modifier = Modifier.height(16.dp))
 
-                        // Business Category Dropdown using ExposedDropdownMenuBox
-                        ExposedDropdownMenuBox(
-                            expanded = showCategoryDropdown,
-                            onExpandedChange = { showCategoryDropdown = it }
-                        ) {
+                        // Business Category Selector using IosSlidingPicker
+                        Box(modifier = Modifier.fillMaxWidth()) {
                             OutlinedTextField(
                                 value = selectedCategory,
                                 onValueChange = {},
                                 readOnly = true,
+                                enabled = false,
                                 label = { Text(stringResource(Res.string.category)) },
                                 trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = showCategoryDropdown) },
-                                colors = ExposedDropdownMenuDefaults.outlinedTextFieldColors(),
-                                modifier = Modifier.fillMaxWidth().menuAnchor(),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    disabledTextColor = MaterialTheme.colorScheme.onSurface,
+                                    disabledBorderColor = MaterialTheme.colorScheme.outline,
+                                    disabledLeadingIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    disabledTrailingIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    disabledLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    disabledPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                ),
+                                modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(12.dp)
                             )
-                            ExposedDropdownMenu(
-                                expanded = showCategoryDropdown,
+                            Box(modifier = Modifier.matchParentSize().clickable { showCategoryDropdown = true })
+                        }
+                        if (showCategoryDropdown) {
+                            IosSlidingPicker(
+                                title = stringResource(Res.string.category),
+                                items = businessCategories,
+                                selectedItem = selectedCategory,
+                                itemLabel = { it },
+                                onItemSelected = { selectedCategory = it },
                                 onDismissRequest = { showCategoryDropdown = false }
-                            ) {
-                                businessCategories.forEach { category ->
-                                    DropdownMenuItem(
-                                        text = { Text(category) },
-                                        onClick = {
-                                            selectedCategory = category
-                                            showCategoryDropdown = false
-                                        }
-                                    )
-                                }
-                            }
+                            )
                         }
 
                         if (selectedCategory == "Other") {

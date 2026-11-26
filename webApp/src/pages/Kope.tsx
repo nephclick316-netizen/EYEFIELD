@@ -66,10 +66,21 @@ const Kope = () => {
                 Kope is EyeField's premium advertising engine. Boost your products, verify your brand, and connect with millions of active shoppers.
               </p>
               <div className="flex flex-col sm:flex-row gap-4">
-                <Button className="h-14 px-8 rounded-2xl bg-[#000080] hover:bg-[#000066] text-white font-black text-lg shadow-xl shadow-blue-900/20 w-full sm:w-auto">
+                <Button 
+                  onClick={() => navigate("/pricing")}
+                  className="h-14 px-8 rounded-2xl bg-[#000080] hover:bg-[#000066] text-white font-black text-lg shadow-xl shadow-blue-900/20 w-full sm:w-auto"
+                >
                   Start Advertising
                 </Button>
-                <Button variant="outline" className="h-14 px-8 rounded-2xl font-black text-lg border-white/10 hover:bg-white/5 w-full sm:w-auto">
+                <Button 
+                  variant="outline" 
+                  onClick={() => {
+                    const el = document.getElementById("kope-benefits");
+                    if (el) el.scrollIntoView({ behavior: 'smooth' });
+                    else navigate("/business");
+                  }}
+                  className="h-14 px-8 rounded-2xl font-black text-lg border-white/10 hover:bg-white/5 w-full sm:w-auto"
+                >
                   View Case Studies
                 </Button>
               </div>
@@ -252,7 +263,10 @@ const Kope = () => {
                 </div>
 
                 <div className="pt-2 md:pt-4">
-                  <Button className="w-full h-14 rounded-2xl bg-white text-accent hover:bg-white/90 font-black text-base md:text-lg shadow-xl group">
+                  <Button 
+                    onClick={() => navigate("/contact")}
+                    className="w-full h-14 rounded-2xl bg-white text-accent hover:bg-white/90 font-black text-base md:text-lg shadow-xl group"
+                  >
                     Contact Sales for Verification
                     <MessageSquare className="ml-2 group-hover:scale-110 transition-transform" size={20} />
                   </Button>

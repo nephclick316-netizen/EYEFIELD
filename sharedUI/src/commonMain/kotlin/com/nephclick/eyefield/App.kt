@@ -13,6 +13,7 @@ import coil3.request.crossfade
 
 import coil3.disk.DiskCache
 import okio.Path.Companion.toPath
+import com.nephclick.eyefield.models.displayName
 import com.nephclick.eyefield.utils.getAppCacheDir
 import com.nephclick.eyefield.utils.CrashReporter
 import com.nephclick.eyefield.utils.PersistentCache
@@ -84,22 +85,31 @@ fun App() {
 
             LaunchedEffect(Unit) {
                 com.nephclick.eyefield.utils.CallIntentBridge.incomingCallFlow.collect { callData ->
-                    if (callData.callLogId.isNotEmpty() && shownCallIds.contains(callData.callLogId)) return@collect
-                    if (navigator.lastItem !is com.nephclick.eyefield.ui.calls.CallScreen) {
-                        val profile = Supabase.fetchProfile(callData.callerId)
-                        if (profile != null) {
-                            if (callData.callLogId.isNotEmpty()) shownCallIds.add(callData.callLogId)
-                            navigator.push(
-                                com.nephclick.eyefield.ui.calls.CallScreen(
-                                    otherUser = profile,
-                                    isVideoCall = callData.isVideoCall,
-                                    isIncoming = true,
-                                    existingChannelName = callData.roomName,
-                                    existingCallLogId = callData.callLogId
-                                )
-                            )
+                    com.nephclick.eyefield.utils.CallIntentBridge.clear()
+                    if (!callData.autoAccept && callData.callLogId.isNotEmpty() && shownCallIds.contains(callData.callLogId)) {
+                        return@collect
+                    }
+                    val profile = Supabase.fetchProfile(callData.callerId) ?: return@collect
+                    if (callData.callLogId.isNotEmpty()) shownCallIds.add(callData.callLogId)
+
+                    if (navigator.lastItem is com.nephclick.eyefield.ui.calls.CallScreen) {
+                        if (callData.autoAccept) {
+                            navigator.pop()
+                        } else {
+                            return@collect
                         }
                     }
+
+                    navigator.push(
+                        com.nephclick.eyefield.ui.calls.CallScreen(
+                            otherUser = profile,
+                            isVideoCall = callData.isVideoCall,
+                            isIncoming = true,
+                            existingChannelName = callData.roomName,
+                            existingCallLogId = callData.callLogId,
+                            autoAccept = callData.autoAccept
+                        )
+                    )
                 }
             }
 
@@ -118,28 +128,44 @@ fun App() {
                                         val profile = Supabase.fetchProfile(call.callerId)
                                         if (profile != null) {
                                             shownCallIds.add(call.id)
-                                            navigator.push(
-                                                com.nephclick.eyefield.ui.calls.CallScreen(
-                                                    otherUser = profile,
-                                                    isVideoCall = call.callType == "video",
-                                                    isIncoming = true,
-                                                    existingChannelName = call.channelName,
-                                                    existingCallLogId = call.id
-                                                )
+                                            val callerName = profile.displayName()
+                                            val callData = com.nephclick.eyefield.utils.IncomingCallData(
+                                                callerId = call.callerId,
+                                                roomName = call.channelName,
+                                                isVideoCall = call.callType == "video",
+                                                callLogId = call.id,
+                                                autoAccept = false
                                             )
+                                            val handledByPlatform = com.nephclick.eyefield.utils.CallIntentBridge
+                                                .onIncomingCallDetectedOnPlatform
+                                                ?.invoke(callData, callerName) ?: false
+
+                                            if (!handledByPlatform) {
+                                                navigator.push(
+                                                    com.nephclick.eyefield.ui.calls.CallScreen(
+                                                        otherUser = profile,
+                                                        isVideoCall = call.callType == "video",
+                                                        isIncoming = true,
+                                                        existingChannelName = call.channelName,
+                                                        existingCallLogId = call.id
+                                                    )
+                                                )
+                                            }
                                         }
                                     }
                                 }
                             } catch (e: Exception) {
                                 println("Call polling error: ${e.message}")
                             }
-                            kotlinx.coroutines.delay(3000)
+                            kotlinx.coroutines.delay(1500)
                         }
                     }
                 }
             }
 
-            SlideTransition(navigator)
+            SlideTransition(navigator) { screen ->
+                com.nephclick.eyefield.ui.adaptive.AdaptiveScreenHost(screen)
+            }
         }
     }
 }

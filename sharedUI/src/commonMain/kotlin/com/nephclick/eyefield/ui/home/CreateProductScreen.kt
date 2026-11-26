@@ -107,8 +107,25 @@ class CreateProductScreen(val productIdToEdit: String? = null) : Screen {
             }
         }
         
-        val cameraLauncher = rememberCameraLauncher(onImagePicked = handleImagePicked)
-        val galleryLauncher = rememberGalleryLauncher(onImagePicked = handleImagePicked)
+        var pendingProductPhotoBytes by remember { mutableStateOf<ByteArray?>(null) }
+        val cameraLauncher = rememberCameraLauncher(onImagePicked = { bytes ->
+            if (bytes != null) pendingProductPhotoBytes = bytes
+        })
+        val galleryLauncher = rememberGalleryLauncher(onImagePicked = { bytes ->
+            if (bytes != null) pendingProductPhotoBytes = bytes
+        })
+
+        if (pendingProductPhotoBytes != null) {
+            com.nephclick.eyefield.ui.components.ProPhotoEditorDialog(
+                imageBytes = pendingProductPhotoBytes!!,
+                basicMode = true,
+                onDismiss = { pendingProductPhotoBytes = null },
+                onApply = { editedBytes ->
+                    pendingProductPhotoBytes = null
+                    handleImagePicked(editedBytes)
+                }
+            )
+        }
         
         var selectedMainCategory by remember { mutableStateOf("") }
         var showMainCategoryDropdown by remember { mutableStateOf(false) }

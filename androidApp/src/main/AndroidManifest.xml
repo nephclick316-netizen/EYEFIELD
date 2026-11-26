@@ -17,8 +17,9 @@
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_PHONE_CALL" />
     <uses-permission android:name="android.permission.MANAGE_OWN_CALLS" />
-    <uses-permission android:name="android.permission.DISABLE_KEYGUARD" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" tools:node="remove" />
 
@@ -33,9 +34,7 @@
         <activity
             android:exported="true"
             android:name=".MainActivity"
-            android:showWhenLocked="true"
-            android:turnScreenOn="true"
-            android:launchMode="singleTop">
+            android:launchMode="singleTask">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
 
@@ -51,6 +50,7 @@
 
         <service
             android:name=".MyFirebaseMessagingService"
+            android:directBootAware="true"
             android:exported="false">
             <intent-filter>
                 <action android:name="com.google.firebase.MESSAGING_EVENT" />
@@ -59,16 +59,20 @@
 
         <service
             android:name=".services.IncomingCallService"
+            android:directBootAware="true"
             android:exported="false"
             android:foregroundServiceType="phoneCall" />
 
         <activity
             android:name=".ui.IncomingCallActivity"
+            android:directBootAware="true"
             android:showOnLockScreen="true"
             android:showWhenLocked="true"
             android:turnScreenOn="true"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
             android:exported="true"
-            android:launchMode="singleTop" />
+            android:launchMode="singleInstance" />
 
         <activity
             android:name=".ui.SettingsActivity"

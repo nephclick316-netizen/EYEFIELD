@@ -35,11 +35,12 @@ actual fun VideoPlayer(
     onClick: (() -> Unit)?
 ) {
     val context = LocalContext.current
-    var isMuted by remember { mutableStateOf(true) }
+    var isMuted by remember { mutableStateOf(autoPlay) }
 
-    val exoPlayer = remember {
+    val exoPlayer = remember(url) {
         ExoPlayer.Builder(context).build().apply {
-            val mediaItem = MediaItem.fromUri(Uri.parse(url))
+            val parsedUri = if (url.startsWith("/")) Uri.fromFile(java.io.File(url)) else Uri.parse(url)
+            val mediaItem = MediaItem.fromUri(parsedUri)
             setMediaItem(mediaItem)
             prepare()
             playWhenReady = autoPlay
@@ -51,7 +52,7 @@ actual fun VideoPlayer(
         exoPlayer.volume = if (isMuted) 0f else 1f
     }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(url) {
         onDispose {
             exoPlayer.release()
         }

@@ -3,7 +3,6 @@ package com.nephclick.eyefield
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import com.nephclick.eyefield.services.IncomingCallService
@@ -30,56 +29,40 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
                 val callLogId = data["call_log_id"] ?: data["callLogId"] ?: ""
 
                 if (roomName.isNotEmpty() && callerId.isNotEmpty()) {
-                    showIncomingCallNotification(roomName, callerId, callerName, isVideoCall, callLogId)
+                    NotificationHelper.wakeAndShowIncomingCall(
+                        context = this,
+                        roomName = roomName,
+                        callerId = callerId,
+                        callerName = callerName,
+                        isVideoCall = isVideoCall,
+                        callLogId = callLogId
+                    )
                 }
             } else if (type == "call_cancelled" || type == "cancel_call") {
                 val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                 nm.cancel(NotificationHelper.CALL_NOTIFICATION_ID)
                 stopService(Intent(this, IncomingCallService::class.java))
+            } else if (type == "new_message" || type == "chat_message") {
+                val senderName = data["sender_name"] ?: data["senderName"] ?: "EyeField"
+                val preview = data["message"] ?: data["body"] ?: "New message"
+                val roomId = data["room_id"] ?: data["roomId"] ?: "general"
+                NotificationHelper.showMessageNotification(this, senderName, preview, roomId)
             }
-        }
-    }
-
-    private fun showIncomingCallNotification(
-        roomName: String,
-        callerId: String,
-        callerName: String,
-        isVideoCall: Boolean,
-        callLogId: String
-    ) {
-        val serviceIntent = Intent(this, IncomingCallService::class.java).apply {
-            action = IncomingCallService.ACTION_START_CALL
-            putExtra(IncomingCallService.EXTRA_CALLER_NAME, callerName)
-            putExtra(IncomingCallService.EXTRA_ROOM_NAME, roomName)
-            putExtra(IncomingCallService.EXTRA_CALLER_ID, callerId)
-            putExtra(IncomingCallService.EXTRA_IS_VIDEO_CALL, isVideoCall)
-            putExtra(IncomingCallService.EXTRA_CALL_LOG_ID, callLogId)
-        }
-
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                NotificationHelper.ensureCallChannel(this)
-                startForegroundService(serviceIntent)
-            } else {
-                startService(serviceIntent)
+        } else {
+            remoteMessage.notification?.let { n ->
+                NotificationHelper.showMessageNotification(
+                    this,
+                    n.title ?: "EyeField",
+                    n.body ?: "New message",
+                    "fcm_default"
+                )
             }
-        } catch (e: Exception) {
-            android.util.Log.e("MyFirebaseMessagingService", "Failed to start IncomingCallService, posting notification directly: ${e.message}", e)
-            NotificationHelper.showDirectCallNotification(
-                this,
-                roomName,
-                callerId,
-                callerName,
-                isVideoCall,
-                callLogId
-            )
         }
     }
 
     override fun onNewToken(token: String) {
         super.onNewToken(token)
         android.util.Log.d("MyFirebaseMessagingService", "FCM New Token: $token")
-        // Cache locally in prefs so it's guaranteed to be uploaded on next auth
         getSharedPreferences("eyefield_prefs", Context.MODE_PRIVATE)
             .edit()
             .putString("pending_fcm_token", token)

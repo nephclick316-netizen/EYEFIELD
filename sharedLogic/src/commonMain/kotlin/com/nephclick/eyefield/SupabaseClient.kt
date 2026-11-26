@@ -33,6 +33,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.encodeToString
 import com.nephclick.eyefield.utils.PersistentCache
 
+import io.ktor.client.request.get
 import io.ktor.client.request.post
 import io.ktor.client.request.header
 import io.ktor.client.request.setBody
@@ -93,6 +94,218 @@ object Supabase {
                 try { PersistentCache.saveString("cachedProducts", json.encodeToString(value)) } catch (e: Exception) { }
             }
         }
+    @kotlin.concurrent.Volatile
+    private var cachedProfilesMap: Map<String, Profile> = emptyMap()
+    @kotlin.concurrent.Volatile
+    private var cachedBusinessesMap: Map<String, Business> = emptyMap()
+    @kotlin.concurrent.Volatile
+    private var cachedUserPostsMap: Map<String, List<Post>> = emptyMap()
+    @kotlin.concurrent.Volatile
+    private var cachedUserProductsMap: Map<String, List<Product>> = emptyMap()
+    @kotlin.concurrent.Volatile
+    private var cachedUserSavedPostsMap: Map<String, List<Post>> = emptyMap()
+    @kotlin.concurrent.Volatile
+    private var cachedFollowersMap: Map<String, List<Profile>> = emptyMap()
+    @kotlin.concurrent.Volatile
+    private var cachedFollowingMap: Map<String, List<Profile>> = emptyMap()
+    @kotlin.concurrent.Volatile
+    private var cachedCallLogsMap: Map<String, List<com.nephclick.eyefield.models.CallLog>> = emptyMap()
+
+    fun getCachedProfile(userId: String): Profile? {
+        if (userId.isBlank()) return null
+        cachedProfilesMap[userId]?.let { return it }
+        val str = PersistentCache.getString("cached_profile_$userId")
+            ?: PersistentCache.getString("profile_$userId")
+        if (!str.isNullOrEmpty()) {
+            try {
+                val decoded = json.decodeFromString<Profile>(str)
+                cachedProfilesMap = cachedProfilesMap + (userId to decoded)
+                return decoded
+            } catch (_: Exception) {}
+        }
+        return null
+    }
+
+    fun cacheProfile(profile: Profile) {
+        if (profile.id.isBlank()) return
+        cachedProfilesMap = cachedProfilesMap + (profile.id to profile)
+        try {
+            val encoded = json.encodeToString(profile)
+            PersistentCache.saveString("cached_profile_${profile.id}", encoded)
+            PersistentCache.saveString("profile_${profile.id}", encoded)
+        } catch (_: Exception) {}
+    }
+
+    fun getCachedBusiness(userId: String): Business? {
+        if (userId.isBlank()) return null
+        cachedBusinessesMap[userId]?.let { return it }
+        val str = PersistentCache.getString("cached_business_$userId")
+        if (!str.isNullOrEmpty()) {
+            try {
+                val decoded = json.decodeFromString<Business>(str)
+                cachedBusinessesMap = cachedBusinessesMap + (userId to decoded)
+                return decoded
+            } catch (_: Exception) {}
+        }
+        return null
+    }
+
+    fun cacheBusiness(business: Business) {
+        if (business.userId.isBlank()) return
+        cachedBusinessesMap = cachedBusinessesMap + (business.userId to business)
+        try {
+            PersistentCache.saveString("cached_business_${business.userId}", json.encodeToString(business))
+        } catch (_: Exception) {}
+    }
+
+    fun getCachedUserPosts(userId: String): List<Post> {
+        if (userId.isBlank()) return emptyList()
+        cachedUserPostsMap[userId]?.let { return it }
+        val str = PersistentCache.getString("cached_user_posts_$userId")
+        if (!str.isNullOrEmpty()) {
+            try {
+                val decoded = json.decodeFromString<List<Post>>(str)
+                cachedUserPostsMap = cachedUserPostsMap + (userId to decoded)
+                return decoded
+            } catch (_: Exception) {}
+        }
+        val fromGlobal = cachedPosts?.filter { it.userId == userId } ?: emptyList()
+        if (fromGlobal.isNotEmpty()) {
+            cachedUserPostsMap = cachedUserPostsMap + (userId to fromGlobal)
+        }
+        return fromGlobal
+    }
+
+    fun saveCachedUserPosts(userId: String, posts: List<Post>) {
+        if (userId.isBlank()) return
+        val sorted = posts.distinctBy { it.id }.sortedByDescending { it.createdAt ?: "" }
+        cachedUserPostsMap = cachedUserPostsMap + (userId to sorted)
+        try {
+            PersistentCache.saveString("cached_user_posts_$userId", json.encodeToString(sorted))
+        } catch (_: Exception) {}
+    }
+
+    fun getCachedUserProducts(userId: String): List<Product> {
+        if (userId.isBlank()) return emptyList()
+        cachedUserProductsMap[userId]?.let { return it }
+        val str = PersistentCache.getString("cached_user_products_$userId")
+        if (!str.isNullOrEmpty()) {
+            try {
+                val decoded = json.decodeFromString<List<Product>>(str)
+                cachedUserProductsMap = cachedUserProductsMap + (userId to decoded)
+                return decoded
+            } catch (_: Exception) {}
+        }
+        val fromGlobal = cachedProducts?.filter { it.sellerId == userId } ?: emptyList()
+        if (fromGlobal.isNotEmpty()) {
+            cachedUserProductsMap = cachedUserProductsMap + (userId to fromGlobal)
+        }
+        return fromGlobal
+    }
+
+    fun saveCachedUserProducts(userId: String, products: List<Product>) {
+        if (userId.isBlank()) return
+        val sorted = products.distinctBy { it.id }.sortedByDescending { it.createdAt ?: "" }
+        cachedUserProductsMap = cachedUserProductsMap + (userId to sorted)
+        try {
+            PersistentCache.saveString("cached_user_products_$userId", json.encodeToString(sorted))
+        } catch (_: Exception) {}
+    }
+
+    fun getCachedUserSavedPosts(userId: String): List<Post> {
+        if (userId.isBlank()) return emptyList()
+        cachedUserSavedPostsMap[userId]?.let { return it }
+        val str = PersistentCache.getString("cached_user_saved_posts_$userId")
+        if (!str.isNullOrEmpty()) {
+            try {
+                val decoded = json.decodeFromString<List<Post>>(str)
+                cachedUserSavedPostsMap = cachedUserSavedPostsMap + (userId to decoded)
+                return decoded
+            } catch (_: Exception) {}
+        }
+        return emptyList()
+    }
+
+    fun saveCachedUserSavedPosts(userId: String, posts: List<Post>) {
+        if (userId.isBlank()) return
+        val sorted = posts.distinctBy { it.id }.sortedByDescending { it.createdAt ?: "" }
+        cachedUserSavedPostsMap = cachedUserSavedPostsMap + (userId to sorted)
+        try {
+            PersistentCache.saveString("cached_user_saved_posts_$userId", json.encodeToString(sorted))
+        } catch (_: Exception) {}
+    }
+
+    fun getCachedFollowers(userId: String): List<Profile> {
+        if (userId.isBlank()) return emptyList()
+        cachedFollowersMap[userId]?.let { return it }
+        val str = PersistentCache.getString("cached_followers_$userId")
+        if (!str.isNullOrEmpty()) {
+            try {
+                val decoded = json.decodeFromString<List<Profile>>(str)
+                cachedFollowersMap = cachedFollowersMap + (userId to decoded)
+                return decoded
+            } catch (_: Exception) {}
+        }
+        return emptyList()
+    }
+
+    fun saveCachedFollowers(userId: String, list: List<Profile>) {
+        if (userId.isBlank()) return
+        val unique = list.distinctBy { it.id }
+        cachedFollowersMap = cachedFollowersMap + (userId to unique)
+        unique.forEach { cacheProfile(it) }
+        try {
+            PersistentCache.saveString("cached_followers_$userId", json.encodeToString(unique))
+        } catch (_: Exception) {}
+    }
+
+    fun getCachedFollowing(userId: String): List<Profile> {
+        if (userId.isBlank()) return emptyList()
+        cachedFollowingMap[userId]?.let { return it }
+        val str = PersistentCache.getString("cached_following_$userId")
+        if (!str.isNullOrEmpty()) {
+            try {
+                val decoded = json.decodeFromString<List<Profile>>(str)
+                cachedFollowingMap = cachedFollowingMap + (userId to decoded)
+                return decoded
+            } catch (_: Exception) {}
+        }
+        return emptyList()
+    }
+
+    fun saveCachedFollowing(userId: String, list: List<Profile>) {
+        if (userId.isBlank()) return
+        val unique = list.distinctBy { it.id }
+        cachedFollowingMap = cachedFollowingMap + (userId to unique)
+        unique.forEach { cacheProfile(it) }
+        try {
+            PersistentCache.saveString("cached_following_$userId", json.encodeToString(unique))
+        } catch (_: Exception) {}
+    }
+
+    fun getCachedCallLogs(userId: String): List<com.nephclick.eyefield.models.CallLog> {
+        if (userId.isBlank()) return emptyList()
+        cachedCallLogsMap[userId]?.let { return it }
+        val str = PersistentCache.getString("cached_calls_$userId")
+        if (!str.isNullOrEmpty()) {
+            try {
+                val decoded = json.decodeFromString<List<com.nephclick.eyefield.models.CallLog>>(str)
+                cachedCallLogsMap = cachedCallLogsMap + (userId to decoded)
+                return decoded
+            } catch (_: Exception) {}
+        }
+        return emptyList()
+    }
+
+    fun saveCachedCallLogs(userId: String, logs: List<com.nephclick.eyefield.models.CallLog>) {
+        if (userId.isBlank()) return
+        val sorted = logs.distinctBy { it.id }.sortedByDescending { it.createdAt ?: "" }
+        cachedCallLogsMap = cachedCallLogsMap + (userId to sorted)
+        try {
+            PersistentCache.saveString("cached_calls_$userId", json.encodeToString(sorted))
+        } catch (_: Exception) {}
+    }
+
     val client: SupabaseClient = createSupabaseClient(
         supabaseUrl = "https://fzcoljqdtmkgrswwxkyi.supabase.co",
         supabaseKey = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZ6Y29sanFkdG1rZ3Jzd3d4a3lpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODE1MzU4NzIsImV4cCI6MjA5NzExMTg3Mn0.bMO4poe2Zs_c_zTor5gFf2BFvRIWSKF6j9OtCdFnOdo"
@@ -106,18 +319,27 @@ object Supabase {
     }
 
     suspend fun fetchProfile(userId: String): Profile? {
-        return client.postgrest["profiles"].select(columns = Columns.ALL) {
-            filter { eq("id", userId) }
-        }.decodeSingleOrNull<Profile>()
+        return try {
+            client.postgrest["profiles"].select(columns = Columns.ALL) {
+                filter { eq("id", userId) }
+            }.decodeSingleOrNull<Profile>()?.also { cacheProfile(it) } ?: getCachedProfile(userId)
+        } catch (e: Exception) {
+            getCachedProfile(userId)
+        }
     }
 
     suspend fun fetchBusiness(userId: String): Business? {
-        return client.postgrest["businesses"].select(columns = Columns.ALL) {
-            filter { eq("user_id", userId) }
-        }.decodeSingleOrNull<Business>()
+        return try {
+            client.postgrest["businesses"].select(columns = Columns.ALL) {
+                filter { eq("user_id", userId) }
+            }.decodeSingleOrNull<Business>()?.also { cacheBusiness(it) } ?: getCachedBusiness(userId)
+        } catch (e: Exception) {
+            getCachedBusiness(userId)
+        }
     }
 
     suspend fun saveProfile(profile: Profile) {
+        cacheProfile(profile)
         try { client.postgrest["profiles"].upsert(profile) } catch (e: Exception) { println("Error saving profile: ${e.message}") }
     }
 
@@ -144,6 +366,7 @@ object Supabase {
     }
 
     suspend fun saveBusiness(business: Business) {
+        cacheBusiness(business)
         try { client.postgrest["businesses"].upsert(business) } catch (e: Exception) { println("Error saving business: ${e.message}") }
     }
 
@@ -238,23 +461,37 @@ object Supabase {
     }
 
     suspend fun fetchProductsByUser(userId: String): List<Product> {
+        val existingCached = getCachedUserProducts(userId)
         return try {
-            client.postgrest["products"].select(columns = Columns.ALL) {
+            val fresh = client.postgrest["products"].select(columns = Columns.ALL) {
                 filter { eq("seller_id", userId) }
-            }.decodeList<Product>().also { cachedProducts = it }
+            }.decodeList<Product>()
+            val merged = (fresh + existingCached)
+                .distinctBy { it.id }
+                .sortedByDescending { it.createdAt ?: "" }
+            saveCachedUserProducts(userId, merged)
+            merged
         } catch (e: Exception) {
-            emptyList()
+            existingCached
         }
     }
 
-    suspend fun deleteProduct(productId: String) {
+    suspend fun deleteProduct(productId: String): Boolean = deleteRowById("products", productId)
+
+    suspend fun setProductLimitedOffer(productId: String, isLimited: Boolean) {
         try {
-            client.postgrest["products"].delete {
+            client.postgrest["products"].update({
+                set("is_limited_edition", isLimited)
+            }) {
                 filter { eq("id", productId) }
             }
         } catch (e: Exception) {
-            println("Error deleting product: ${e.message}")
+            println("Error updating product limited offer: ${e.message}")
         }
+    }
+
+    suspend fun createPromotionalCard(card: PromotionalCard) {
+        insertPromotionalCard(card)
     }
 
     suspend fun fetchProductDetails(productId: String): Product? {
@@ -292,7 +529,19 @@ object Supabase {
     }
 
     suspend fun submitReview(review: ProductReview) {
-        try { client.postgrest["product_reviews"].insert(review) } catch (e: Exception) { println("Error submitting review: ${e.message}") }
+        try {
+            client.postgrest["product_reviews"].insert(review)
+            // Recalculate product rating_avg immediately
+            val reviews = fetchReviews(review.productId)
+            if (reviews.isNotEmpty()) {
+                val avg = reviews.map { it.rating.toDouble() }.average()
+                try {
+                    client.postgrest["products"].update({ set("rating_avg", avg) }) {
+                        filter { eq("id", review.productId) }
+                    }
+                } catch (_: Exception) {}
+            }
+        } catch (e: Exception) { println("Error submitting review: ${e.message}") }
     }
 
     suspend fun deleteReview(reviewId: String) {
@@ -315,12 +564,88 @@ object Supabase {
         }
     }
 
+    /** Returns a map of productId -> Pair(averageRating, reviewCount) computed from product_reviews. */
+    suspend fun fetchAllProductRatingStats(): Map<String, Pair<Double, Int>> {
+        return try {
+            val allReviews = client.postgrest["product_reviews"].select(columns = Columns.ALL)
+                .decodeList<ProductReview>()
+            allReviews.groupBy { it.productId }.mapValues { (_, list) ->
+                val avg = if (list.isNotEmpty()) list.map { it.rating.toDouble() }.average() else 0.0
+                avg to list.size
+            }
+        } catch (e: Exception) {
+            emptyMap()
+        }
+    }
+
+    /** Fetches daily live USD-based exchange rates and converts them to UGX-relative rates, cached 24h. */
+    suspend fun fetchLiveUgxExchangeRates(): Map<String, Double>? {
+        return try {
+            val cached = PersistentCache.getString("cached_live_ugx_rates")
+            val cachedAt = PersistentCache.getString("cached_live_ugx_rates_ts")?.toLongOrNull() ?: 0L
+            val nowSec = io.ktor.util.date.GMTDate().timestamp / 1000L
+            if (!cached.isNullOrEmpty() && (nowSec - cachedAt) < 86400L) {
+                return json.decodeFromString<Map<String, Double>>(cached)
+            }
+            val httpClient = io.ktor.client.HttpClient()
+            val response = httpClient.get("https://open.er-api.com/v6/latest/USD")
+            if (response.status.value in 200..299) {
+                val root = json.parseToJsonElement(response.bodyAsText()).jsonObject
+                val ratesObj = root["rates"]?.jsonObject ?: return null
+                val ugxPerUsd = ratesObj["UGX"]?.jsonPrimitive?.content?.toDoubleOrNull() ?: 3700.0
+                val result = mutableMapOf<String, Double>()
+                for ((code, elem) in ratesObj) {
+                    val perUsd = elem.jsonPrimitive.content.toDoubleOrNull() ?: continue
+                    if (ugxPerUsd > 0.0) {
+                        result[code.uppercase()] = perUsd / ugxPerUsd
+                    }
+                }
+                if (result.isNotEmpty()) {
+                    PersistentCache.saveString("cached_live_ugx_rates", json.encodeToString(result))
+                    PersistentCache.saveString("cached_live_ugx_rates_ts", nowSec.toString())
+                    return result
+                }
+            }
+            null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     suspend fun saveKopeCompany(company: KopeCompany) {
         try { client.postgrest["kope_companies"].upsert(company) } catch (e: Exception) { println("Error saving kope company: ${e.message}") }
     }
 
     suspend fun saveKopeIndividual(individual: KopeIndividual) {
         try { client.postgrest["kope_individuals"].upsert(individual) } catch (e: Exception) { println("Error saving kope individual: ${e.message}") }
+    }
+
+    suspend fun fetchKopeCompanies(): List<KopeCompany> {
+        return try {
+            client.postgrest["kope_companies"].select(columns = Columns.ALL).decodeList<KopeCompany>().reversed()
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    suspend fun fetchKopeIndividuals(): List<KopeIndividual> {
+        return try {
+            client.postgrest["kope_individuals"].select(columns = Columns.ALL).decodeList<KopeIndividual>().reversed()
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    suspend fun deletePromotionalCard(id: String) {
+        try {
+            client.postgrest["promotional_cards"].delete { filter { eq("id", id) } }
+        } catch (e: Exception) { println("Error deleting promotional card: ${e.message}") }
+    }
+
+    suspend fun deletePromoCard(id: String) {
+        try {
+            client.postgrest["promo_cards"].delete { filter { eq("id", id) } }
+        } catch (e: Exception) { println("Error deleting promo card: ${e.message}") }
     }
 
     // ===== PULSES =====
@@ -408,11 +733,26 @@ object Supabase {
         }
     }
 
-    suspend fun deletePulse(pulseId: String) {
-        try {
-            client.postgrest["pulses"].delete { filter { eq("id", pulseId) } }
-        } catch (e: Exception) { println("Error deleting pulse: ${e.message}") }
+    /**
+     * Deletes a row and reports whether it was really removed.
+     * Row Level Security does NOT raise an error when it blocks a DELETE — it just
+     * deletes 0 rows. Asking for the deleted rows back (`select()`) lets us detect that.
+     */
+    private suspend fun deleteRowById(table: String, id: String): Boolean {
+        return try {
+            val deleted = client.postgrest[table].delete {
+                select(Columns.list("id"))
+                filter { eq("id", id) }
+            }.decodeList<kotlinx.serialization.json.JsonObject>()
+            if (deleted.isEmpty()) println("Delete on $table($id) removed 0 rows — blocked by RLS or already gone")
+            deleted.isNotEmpty()
+        } catch (e: Exception) {
+            println("Error deleting from $table: ${e.message}")
+            false
+        }
     }
+
+    suspend fun deletePulse(pulseId: String): Boolean = deleteRowById("pulses", pulseId)
 
     // ===== POSTS =====
     suspend fun createPost(post: Post) {
@@ -450,11 +790,7 @@ object Supabase {
         } catch (e: Exception) { null }
     }
 
-    suspend fun deletePost(postId: String) {
-        try {
-            client.postgrest["posts"].delete { filter { eq("id", postId) } }
-        } catch (e: Exception) { println("Error deleting post: ${e.message}") }
-    }
+    suspend fun deletePost(postId: String): Boolean = deleteRowById("posts", postId)
 
     // ===== COMMENTS =====
     suspend fun createComment(comment: PostComment) {
@@ -679,21 +1015,125 @@ object Supabase {
         }
     }
 
+    /** Marks every message in [roomId] that was NOT sent by [readerId] as received/read. */
+    suspend fun markRoomMessagesReceived(roomId: String, readerId: String) {
+        try {
+            client.postgrest["chat_messages"].update({ set("is_read", true) }) {
+                filter {
+                    eq("room_id", roomId)
+                    neq("sender_id", readerId)
+                    eq("is_read", false)
+                }
+            }
+        } catch (e: Exception) { println("Error marking messages received: ${e.message}") }
+    }
+
+    suspend fun updateChatMessage(messageId: String, newText: String) {
+        try {
+            client.postgrest["chat_messages"].update({ set("text", newText) }) {
+                filter { eq("id", messageId) }
+            }
+        } catch (e: Exception) { println("Error updating message: ${e.message}") }
+    }
+
     suspend fun deleteChatMessage(messageId: String) {
         try {
             client.postgrest["chat_messages"].delete { filter { eq("id", messageId) } }
         } catch (e: Exception) { println("Error deleting message: ${e.message}") }
     }
 
+    suspend fun deleteChatRoom(roomId: String) {
+        try {
+            client.postgrest["chat_messages"].delete { filter { eq("room_id", roomId) } }
+            client.postgrest["chat_rooms"].delete { filter { eq("id", roomId) } }
+        } catch (e: Exception) { println("Error deleting chat room: ${e.message}") }
+    }
+
+    suspend fun deleteCallLog(callLogId: String) {
+        try {
+            client.postgrest["call_logs"].delete { filter { eq("id", callLogId) } }
+        } catch (e: Exception) { println("Error deleting call log: ${e.message}") }
+    }
+
+    /** Syncs this user's per-room Privacy Mode flag to chat_rooms (user1_privacy / user2_privacy). */
+    suspend fun setRoomPrivacyMode(roomId: String, currentUserId: String, enabled: Boolean) {
+        try {
+            val rooms = client.postgrest["chat_rooms"].select(columns = Columns.ALL) {
+                filter { eq("id", roomId) }
+            }.decodeList<com.nephclick.eyefield.models.ChatRoom>()
+            val room = rooms.firstOrNull() ?: return
+            val col = if (room.user1Id == currentUserId) "user1_privacy" else "user2_privacy"
+            client.postgrest["chat_rooms"].update({ set(col, enabled) }) {
+                filter { eq("id", roomId) }
+            }
+        } catch (_: Exception) {}
+    }
+
+    /** Returns true ONLY if BOTH participants have Privacy Mode enabled on this room. */
+    suspend fun isBothUsersPrivacyActive(roomId: String): Boolean {
+        return try {
+            val anonKey = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZ6Y29sanFkdG1rZ3Jzd3d4a3lpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODE1MzU4NzIsImV4cCI6MjA5NzExMTg3Mn0.bMO4poe2Zs_c_zTor5gFf2BFvRIWSKF6j9OtCdFnOdo"
+            val tokenStr = client.auth.currentAccessTokenOrNull() ?: anonKey
+            val httpClient = io.ktor.client.HttpClient()
+            val response = httpClient.get("https://fzcoljqdtmkgrswwxkyi.supabase.co/rest/v1/chat_rooms?id=eq.$roomId&select=user1_privacy,user2_privacy") {
+                header("Authorization", "Bearer $tokenStr")
+                header("apikey", anonKey)
+            }
+            if (response.status.value in 200..299) {
+                val arr = json.parseToJsonElement(response.bodyAsText())
+                val obj = (arr as? kotlinx.serialization.json.JsonArray)?.firstOrNull()?.jsonObject ?: return false
+                val p1 = obj["user1_privacy"]?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: false
+                val p2 = obj["user2_privacy"]?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: false
+                p1 && p2
+            } else false
+        } catch (_: Exception) { false }
+    }
+
+    /** Sends an incoming chat message notification (inserts into notifications & triggers push if available). */
+    suspend fun notifyNewMessage(receiverId: String, senderName: String, preview: String, roomId: String) {
+        try {
+            client.postgrest["notifications"].insert(
+                com.nephclick.eyefield.models.Notification(
+                    userId = receiverId,
+                    title = senderName.ifBlank { "New Message" },
+                    message = preview.take(120)
+                )
+            )
+        } catch (_: Exception) {}
+    }
+
+    /** Saved Cart Products stored in PersistentCache so Profile -> Saved tab shows them immediately. */
+    fun getSavedCartProductIds(userId: String): Set<String> {
+        val raw = PersistentCache.getString("saved_cart_products_$userId") ?: return emptySet()
+        return raw.split(",").filter { it.isNotBlank() }.toSet()
+    }
+
+    fun toggleSavedCartProduct(userId: String, productId: String): Boolean {
+        val current = getSavedCartProductIds(userId).toMutableSet()
+        val added = if (current.contains(productId)) {
+            current.remove(productId); false
+        } else {
+            current.add(productId); true
+        }
+        PersistentCache.saveString("saved_cart_products_$userId", current.joinToString(","))
+        return added
+    }
+
     // ===== USER POSTS =====
     suspend fun fetchUserPosts(userId: String): List<Post> {
+        val existingCached = getCachedUserPosts(userId)
         return try {
-            client.postgrest["posts"].select(columns = Columns.ALL) {
+            val fresh = client.postgrest["posts"].select(columns = Columns.ALL) {
                 filter { eq("user_id", userId) }
-            }.decodeList<Post>().also { cachedPosts = it }
+            }.decodeList<Post>()
+            val merged = (fresh + existingCached)
+                .distinctBy { it.id }
+                .sortedByDescending { it.createdAt ?: "" }
+            saveCachedUserPosts(userId, merged)
+            merged
         } catch (e: Exception) {
             println("Error fetching user posts: ${e.message}")
-            emptyList()
+            existingCached
         }
     }
 
@@ -739,40 +1179,52 @@ object Supabase {
     }
 
     suspend fun fetchFollowers(userId: String): List<Profile> {
+        val existingCached = getCachedFollowers(userId)
         return try {
             val follows = client.postgrest["user_follows"].select(columns = Columns.ALL) {
                 filter { eq("following_id", userId) }
             }.decodeList<com.nephclick.eyefield.models.UserFollow>()
-            
-            if (follows.isEmpty()) return emptyList()
-            
-            client.postgrest["profiles"].select(columns = Columns.ALL) {
+
+            if (follows.isEmpty()) {
+                saveCachedFollowers(userId, emptyList())
+                return emptyList()
+            }
+
+            val fresh = client.postgrest["profiles"].select(columns = Columns.ALL) {
                 filter {
                     isIn("id", follows.map { it.followerId })
                 }
             }.decodeList<Profile>()
+            saveCachedFollowers(userId, fresh)
+            fresh
         } catch (e: Exception) {
             println("Error fetching followers: ${e.message}")
-            emptyList()
+            existingCached
         }
     }
 
     suspend fun fetchFollowing(userId: String): List<Profile> {
+        val existingCached = getCachedFollowing(userId)
         return try {
             val follows = client.postgrest["user_follows"].select(columns = Columns.ALL) {
                 filter { eq("follower_id", userId) }
             }.decodeList<com.nephclick.eyefield.models.UserFollow>()
-            
-            if (follows.isEmpty()) return emptyList()
-            
-            client.postgrest["profiles"].select(columns = Columns.ALL) {
+
+            if (follows.isEmpty()) {
+                saveCachedFollowing(userId, emptyList())
+                return emptyList()
+            }
+
+            val fresh = client.postgrest["profiles"].select(columns = Columns.ALL) {
                 filter {
                     isIn("id", follows.map { it.followingId })
                 }
             }.decodeList<Profile>()
+            saveCachedFollowing(userId, fresh)
+            fresh
         } catch (e: Exception) {
             println("Error fetching following: ${e.message}")
-            emptyList()
+            existingCached
         }
     }
 
@@ -813,7 +1265,17 @@ object Supabase {
         return try {
             client.postgrest["call_logs"].insert(log) {
                 select()
-            }.decodeSingle<com.nephclick.eyefield.models.CallLog>()
+            }.decodeSingle<com.nephclick.eyefield.models.CallLog>().also { created ->
+                // Prepend to caller and receiver cached call logs immediately
+                if (created.callerId.isNotBlank()) {
+                    val existing = getCachedCallLogs(created.callerId)
+                    saveCachedCallLogs(created.callerId, listOf(created) + existing)
+                }
+                if (created.receiverId.isNotBlank()) {
+                    val existing = getCachedCallLogs(created.receiverId)
+                    saveCachedCallLogs(created.receiverId, listOf(created) + existing)
+                }
+            }
         } catch (e: Exception) {
             println("Error creating call log: ${e.message}")
             null
@@ -821,6 +1283,23 @@ object Supabase {
     }
 
     suspend fun updateCallLog(callLogId: String, update: com.nephclick.eyefield.models.CallLogUpdate) {
+        // Optimistically update any cached call logs immediately
+        cachedCallLogsMap.keys.toList().forEach { uid ->
+            val current = cachedCallLogsMap[uid] ?: return@forEach
+            if (current.any { it.id == callLogId }) {
+                val updatedList = current.map { existing ->
+                    if (existing.id == callLogId) {
+                        existing.copy(
+                            callStatus = update.callStatus,
+                            durationSeconds = update.durationSeconds ?: existing.durationSeconds,
+                            startedAt = update.startedAt ?: existing.startedAt,
+                            endedAt = update.endedAt ?: existing.endedAt
+                        )
+                    } else existing
+                }
+                saveCachedCallLogs(uid, updatedList)
+            }
+        }
         try {
             client.postgrest["call_logs"].update(update) {
                 filter { eq("id", callLogId) }
@@ -842,17 +1321,35 @@ object Supabase {
     }
 
     suspend fun fetchCallLogs(userId: String): List<com.nephclick.eyefield.models.CallLog> {
+        val existingCached = getCachedCallLogs(userId)
         return try {
-            client.postgrest["call_logs"].select(columns = Columns.ALL) {
+            val freshLogs = client.postgrest["call_logs"].select(columns = Columns.ALL) {
                 filter {
                     or {
                         eq("caller_id", userId)
                         eq("receiver_id", userId)
                     }
                 }
-            }.decodeList<com.nephclick.eyefield.models.CallLog>().sortedByDescending { it.createdAt }
+            }.decodeList<com.nephclick.eyefield.models.CallLog>()
+            // Merge fresh logs on top of cached logs so new ones appear at the top immediately
+            val merged = (freshLogs + existingCached)
+                .distinctBy { it.id }
+                .sortedByDescending { it.createdAt ?: "" }
+            saveCachedCallLogs(userId, merged)
+            merged
         } catch (e: Exception) {
             println("Error fetching call logs: ${e.message}")
+            existingCached
+        }
+    }
+
+    suspend fun fetchCallLogsBetween(user1Id: String, user2Id: String): List<com.nephclick.eyefield.models.CallLog> {
+        return try {
+            fetchCallLogs(user1Id).filter {
+                (it.callerId == user1Id && it.receiverId == user2Id) ||
+                (it.callerId == user2Id && it.receiverId == user1Id)
+            }.sortedBy { it.createdAt }
+        } catch (e: Exception) {
             emptyList()
         }
     }
@@ -923,8 +1420,8 @@ object Supabase {
         }
     }
 
-    suspend fun saveFcmToken(userId: String, fcmToken: String) {
-        try {
+    suspend fun saveFcmToken(userId: String, fcmToken: String): Boolean {
+        return try {
             val httpClient = io.ktor.client.HttpClient()
             val anonKey = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZ6Y29sanFkdG1rZ3Jzd3d4a3lpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODE1MzU4NzIsImV4cCI6MjA5NzExMTg3Mn0.bMO4poe2Zs_c_zTor5gFf2BFvRIWSKF6j9OtCdFnOdo"
             val tokenStr = client.auth.currentAccessTokenOrNull() ?: anonKey
@@ -937,9 +1434,12 @@ object Supabase {
                 val nowIso = io.ktor.util.date.GMTDate().let { "${it.year}-${(it.month.ordinal + 1).toString().padStart(2, '0')}-${it.dayOfMonth.toString().padStart(2, '0')}T${it.hours.toString().padStart(2, '0')}:${it.minutes.toString().padStart(2, '0')}:${it.seconds.toString().padStart(2, '0')}Z" }
                 setBody("""{"user_id":"$userId","fcm_token":"$fcmToken","updated_at":"$nowIso"}""")
             }
-            println("saveFcmToken status: ${response.status}")
+            val ok = response.status.value in 200..299
+            if (!ok) println("saveFcmToken failed: ${response.status} ${response.bodyAsText()}")
+            ok
         } catch (e: Exception) {
             println("Error saving FCM token: ${e.message}")
+            false
         }
     }
 
@@ -1060,6 +1560,16 @@ object Supabase {
         try {
             client.postgrest["promo_cards"].insert(promoCard)
         } catch(e: Exception) {}
+    }
+
+    suspend fun fetchPromoCards(): List<com.nephclick.eyefield.models.PromoCard> {
+        return try {
+            client.postgrest["promo_cards"].select(columns = io.github.jan.supabase.postgrest.query.Columns.ALL)
+                .decodeList<com.nephclick.eyefield.models.PromoCard>()
+                .reversed()
+        } catch (e: Exception) {
+            emptyList()
+        }
     }
 
     suspend fun fetchMyPostReports(userId: String): List<com.nephclick.eyefield.models.PostReport> {

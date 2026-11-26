@@ -1,27 +1,41 @@
 package com.nephclick.eyefield.services
 
-import android.app.Notification
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.media.AudioAttributes
+import android.media.Ringtone
+import android.media.RingtoneManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
-import androidx.core.app.NotificationCompat
-import androidx.core.app.Person
-import kotlin.math.min
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import com.nephclick.eyefield.MainActivity
-import com.nephclick.eyefield.ui.IncomingCallActivity
+import com.nephclick.eyefield.utils.CallIntentBridge
+import com.nephclick.eyefield.utils.IncomingCallData
 import com.nephclick.eyefield.utils.NotificationHelper
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 class IncomingCallService : Service() {
+
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var ringtone: Ringtone? = null
+    private var vibrator: Vibrator? = null
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var monitorJob: Job? = null
 
     companion object {
         const val ACTION_START_CALL = "com.nephclick.eyefield.ACTION_START_CALL"
@@ -40,52 +54,102 @@ class IncomingCallService : Service() {
         when (intent?.action) {
             ACTION_START_CALL -> {
                 val callerName = intent.getStringExtra(EXTRA_CALLER_NAME) ?: "Unknown Caller"
+                val roomName = intent.getStringExtra(EXTRA_ROOM_NAME) ?: ""
+                val callerId = intent.getStringExtra(EXTRA_CALLER_ID) ?: ""
+                val isVideoCall = intent.getBooleanExtra(EXTRA_IS_VIDEO_CALL, false)
+                val callLogId = intent.getStringExtra(EXTRA_CALL_LOG_ID) ?: ""
 
-                // Ensure notification channel exists before posting
                 NotificationHelper.ensureCallChannel(this)
-                val notification = createCallNotification(callerName, intent)
+                val notification = NotificationHelper.buildCallNotification(
+                    context = this,
+                    roomName = roomName,
+                    callerId = callerId,
+                    callerName = callerName,
+                    isVideoCall = isVideoCall,
+                    callLogId = callLogId
+                )
 
                 try {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        startForeground(102, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL)
+                        startForeground(
+                            NotificationHelper.CALL_NOTIFICATION_ID,
+                            notification,
+                            ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL
+                        )
                     } else {
-                        startForeground(102, notification)
+                        startForeground(NotificationHelper.CALL_NOTIFICATION_ID, notification)
                     }
                 } catch (e: Exception) {
-                    android.util.Log.e("IncomingCallService", "startForeground failed: ${e.message}", e)
-                    // Fallback: post directly via NotificationManager
-                    val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                    nm.notify(102, notification)
+                    android.util.Log.e("IncomingCallService", "startForeground with phoneCall type failed: ${e.message}", e)
+                    try {
+                        startForeground(NotificationHelper.CALL_NOTIFICATION_ID, notification)
+                    } catch (e2: Exception) {
+                        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                        nm.notify(NotificationHelper.CALL_NOTIFICATION_ID, notification)
+                    }
                 }
 
-                // Acquire brief wake lock to turn screen on if locked/off
+                // Acquire wake lock to turn screen on and keep it on while ringing (up to 45s)
                 try {
                     val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-                    if (!pm.isInteractive) {
-                        val wakeLock = pm.newWakeLock(
-                            PowerManager.FULL_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.ON_AFTER_RELEASE,
-                            "eyefield:incoming_call_wake_lock"
-                        )
-                        wakeLock.acquire(4000L)
+                    releaseWakeLock()
+                    @Suppress("DEPRECATION")
+                    wakeLock = pm.newWakeLock(
+                        PowerManager.FULL_WAKE_LOCK or
+                            PowerManager.ACQUIRE_CAUSES_WAKEUP or
+                            PowerManager.ON_AFTER_RELEASE,
+                        "eyefield:incoming_call_wake_lock"
+                    ).apply {
+                        acquire(45_000L)
                     }
                 } catch (t: Throwable) {
                     android.util.Log.w("IncomingCallService", "Failed to acquire wake lock: ${t.message}")
                 }
+
+                startRingingAndVibrating()
+                startCallStatusMonitor(callLogId)
             }
+
             ACTION_ACCEPT_CALL -> {
+                stopRingingAndVibrating()
+                releaseWakeLock()
+                val roomName = intent.getStringExtra(EXTRA_ROOM_NAME) ?: ""
+                val callerId = intent.getStringExtra(EXTRA_CALLER_ID) ?: ""
+                val isVideoCall = intent.getBooleanExtra(EXTRA_IS_VIDEO_CALL, false)
+                val callLogId = intent.getStringExtra(EXTRA_CALL_LOG_ID) ?: ""
+
+                if (roomName.isNotEmpty() && callerId.isNotEmpty()) {
+                    CallIntentBridge.triggerIncomingCall(
+                        IncomingCallData(
+                            callerId = callerId,
+                            roomName = roomName,
+                            isVideoCall = isVideoCall,
+                            callLogId = callLogId,
+                            autoAccept = true
+                        )
+                    )
+                }
+
                 val mainIntent = Intent(this, MainActivity::class.java).apply {
-                    this.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    this.flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP
                     putExtra("is_incoming_call", true)
-                    putExtra("room_name", intent.getStringExtra(EXTRA_ROOM_NAME))
-                    putExtra("caller_id", intent.getStringExtra(EXTRA_CALLER_ID))
-                    putExtra("is_video_call", intent.getBooleanExtra(EXTRA_IS_VIDEO_CALL, false))
-                    putExtra("call_log_id", intent.getStringExtra(EXTRA_CALL_LOG_ID))
+                    putExtra("room_name", roomName)
+                    putExtra("caller_id", callerId)
+                    putExtra("is_video_call", isVideoCall)
+                    putExtra("call_log_id", callLogId)
                     putExtra("accepted_from_notification", true)
                 }
                 startActivity(mainIntent)
+                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                nm.cancel(NotificationHelper.CALL_NOTIFICATION_ID)
                 stopSelf()
             }
+
             ACTION_DECLINE_CALL -> {
+                stopRingingAndVibrating()
+                releaseWakeLock()
                 val callLogId = intent.getStringExtra(EXTRA_CALL_LOG_ID)
                 if (!callLogId.isNullOrBlank()) {
                     @OptIn(DelicateCoroutinesApi::class)
@@ -101,74 +165,113 @@ class IncomingCallService : Service() {
                     }
                 }
                 val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                nm.cancel(102)
+                nm.cancel(NotificationHelper.CALL_NOTIFICATION_ID)
                 stopSelf()
             }
         }
         return START_NOT_STICKY
     }
 
-    private fun createCallNotification(callerName: String, originalIntent: Intent): Notification {
-        val channelId = NotificationHelper.CALL_CHANNEL_ID
-        val isVideoCall = originalIntent.getBooleanExtra(EXTRA_IS_VIDEO_CALL, false)
-        val roomName = originalIntent.getStringExtra(EXTRA_ROOM_NAME)
-        val callerId = originalIntent.getStringExtra(EXTRA_CALLER_ID)
-        val callLogId = originalIntent.getStringExtra(EXTRA_CALL_LOG_ID)
-
-        val fullScreenIntent = Intent(this, IncomingCallActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(EXTRA_CALLER_NAME, callerName)
-            putExtra(EXTRA_ROOM_NAME, roomName)
-            putExtra(EXTRA_CALLER_ID, callerId)
-            putExtra(EXTRA_IS_VIDEO_CALL, isVideoCall)
-            putExtra(EXTRA_CALL_LOG_ID, callLogId)
+    private fun startRingingAndVibrating() {
+        stopRingingAndVibrating()
+        try {
+            val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+            ringtone = RingtoneManager.getRingtone(applicationContext, uri)?.apply {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                    audioAttributes = AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    isLooping = true
+                }
+                play()
+            }
+        } catch (t: Throwable) {
+            android.util.Log.w("IncomingCallService", "Failed to play ringtone: ${t.message}")
         }
 
-        val fullScreenPendingIntent = PendingIntent.getActivity(
-            this, 0, fullScreenIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val acceptIntent = Intent(this, IncomingCallService::class.java).apply {
-            action = ACTION_ACCEPT_CALL
-            putExtras(originalIntent)
+        try {
+            vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val vm = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
+                vm.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+            }
+            val pattern = longArrayOf(0, 1000, 800, 1000, 800)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vibrator?.vibrate(VibrationEffect.createWaveform(pattern, 0))
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator?.vibrate(pattern, 0)
+            }
+        } catch (t: Throwable) {
+            android.util.Log.w("IncomingCallService", "Failed to start vibration: ${t.message}")
         }
-        val acceptPendingIntent = PendingIntent.getService(
-            this, 1, acceptIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+    }
 
-        val declineIntent = Intent(this, IncomingCallService::class.java).apply {
-            action = ACTION_DECLINE_CALL
-            putExtras(originalIntent)
+    private fun stopRingingAndVibrating() {
+        try {
+            ringtone?.stop()
+            ringtone = null
+        } catch (_: Throwable) {}
+        try {
+            vibrator?.cancel()
+            vibrator = null
+        } catch (_: Throwable) {}
+    }
+
+    private fun startCallStatusMonitor(callLogId: String) {
+        monitorJob?.cancel()
+        monitorJob = serviceScope.launch {
+            var elapsedMs = 0L
+            while (isActive && elapsedMs < 50_000L) {
+                delay(1000L)
+                elapsedMs += 1000L
+                if (callLogId.isNotBlank()) {
+                    try {
+                        val updated = com.nephclick.eyefield.Supabase.fetchCallLogById(callLogId)
+                        if (updated != null && updated.callStatus in listOf("missed", "ended", "declined", "accepted")) {
+                            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                            nm.cancel(NotificationHelper.CALL_NOTIFICATION_ID)
+                            stopSelf()
+                            break
+                        }
+                    } catch (_: Throwable) {}
+                }
+            }
+            if (elapsedMs >= 50_000L) {
+                if (callLogId.isNotBlank()) {
+                    try {
+                        com.nephclick.eyefield.Supabase.updateCallLog(
+                            callLogId,
+                            com.nephclick.eyefield.models.CallLogUpdate(callStatus = "missed")
+                        )
+                    } catch (_: Throwable) {}
+                }
+                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                nm.cancel(NotificationHelper.CALL_NOTIFICATION_ID)
+                stopSelf()
+            }
         }
-        val declinePendingIntent = PendingIntent.getService(
-            this, 2, declineIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+    }
 
-        val callTypeLabel = if (isVideoCall) "Incoming Video Call" else "Incoming Voice Call"
+    private fun releaseWakeLock() {
+        try {
+            if (wakeLock?.isHeld == true) {
+                wakeLock?.release()
+            }
+            wakeLock = null
+        } catch (_: Throwable) {}
+    }
 
-        val builder = NotificationCompat.Builder(this, channelId)
-            .setSmallIcon(android.R.drawable.ic_menu_call)
-            .setContentTitle(callerName)
-            .setContentText(callTypeLabel)
-            .setPriority(NotificationCompat.PRIORITY_MAX)
-            .setCategory(NotificationCompat.CATEGORY_CALL)
-            .setFullScreenIntent(fullScreenPendingIntent, true)
-            .setOngoing(true)
-            .setAutoCancel(true)
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            builder.setStyle(
-                NotificationCompat.CallStyle.forIncomingCall(
-                    Person.Builder().setName(callerName).build(),
-                    declinePendingIntent,
-                    acceptPendingIntent
-                ).setIsVideo(isVideoCall)
-            )
-        } else {
-            builder.addAction(android.R.drawable.ic_menu_close_clear_cancel, "Decline", declinePendingIntent)
-            builder.addAction(android.R.drawable.ic_menu_call, "Accept", acceptPendingIntent)
-        }
-
-        return builder.build()
+    override fun onDestroy() {
+        monitorJob?.cancel()
+        serviceScope.cancel()
+        stopRingingAndVibrating()
+        releaseWakeLock()
+        super.onDestroy()
     }
 }

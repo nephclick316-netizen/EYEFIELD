@@ -143,6 +143,8 @@ actual fun NativeCallUI(
                     mEventHandler = rtcEventHandler
                 }
                 val engine = RtcEngine.create(config).apply {
+                    setAudioProfile(Constants.AUDIO_PROFILE_SPEECH_STANDARD, Constants.AUDIO_SCENARIO_DEFAULT)
+                    setChannelProfile(Constants.CHANNEL_PROFILE_COMMUNICATION)
                     if (isVideoCall) {
                         enableVideo()
                         startPreview()
@@ -150,7 +152,7 @@ actual fun NativeCallUI(
                         enableAudio()
                     }
 
-                    // Setup default audio routing
+                    // Setup default audio routing (Signal protocol: voice = earpiece, video = speaker)
                     setDefaultAudioRoutetoSpeakerphone(isVideoCall)
                     setEnableSpeakerphone(isVideoCall)
 
@@ -221,8 +223,36 @@ actual fun NativeCallUI(
         onCallEnded()
     }
 
-    DisposableEffect(Unit) {
+    val activity = context as? android.app.Activity
+    DisposableEffect(isVideoCall) {
+        // Keep screen on continuously during the call so Android screen timeout never locks device
+        activity?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+
+        // For audio calls, acquire proximity screen off wake lock so the screen goes black when held against the ear,
+        // and turns back on without locking the device when moved away from the ear
+        var proximityWakeLock: android.os.PowerManager.WakeLock? = null
+        if (!isVideoCall) {
+            try {
+                val powerManager = context.getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager
+                if (powerManager != null && powerManager.isWakeLockLevelSupported(android.os.PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK)) {
+                    proximityWakeLock = powerManager.newWakeLock(
+                        android.os.PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK,
+                        "eyefield:call_proximity_wakelock"
+                    )
+                    proximityWakeLock.acquire()
+                }
+            } catch (e: Throwable) {
+                android.util.Log.w("AgoraCall", "Proximity wake lock not available: ${e.message}")
+            }
+        }
+
         onDispose {
+            try {
+                if (proximityWakeLock?.isHeld == true) {
+                    proximityWakeLock.release()
+                }
+            } catch (_: Throwable) {}
+            activity?.window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             leaveChannel()
         }
     }

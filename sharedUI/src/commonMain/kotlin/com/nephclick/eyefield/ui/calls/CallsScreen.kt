@@ -15,35 +15,136 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cafe.adriel.voyager.core.model.ScreenModel
+import cafe.adriel.voyager.core.model.rememberScreenModel
+import cafe.adriel.voyager.core.model.screenModelScope
 import cafe.adriel.voyager.core.screen.Screen
 import cafe.adriel.voyager.navigator.LocalNavigator
-import coil3.compose.AsyncImage
 import com.nephclick.eyefield.Supabase
 import com.nephclick.eyefield.models.CallLog
 import com.nephclick.eyefield.models.Profile
 import com.nephclick.eyefield.models.displayName
+import com.nephclick.eyefield.ui.components.UserAvatar
+import com.nephclick.eyefield.utils.PersistentCache
+import eyefield.sharedui.generated.resources.*
 import io.github.jan.supabase.auth.auth
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
-import eyefield.sharedui.generated.resources.*
+
+class CallsScreenModel : ScreenModel {
+    private val json = Json { ignoreUnknownKeys = true }
+
+    private val _callLogs = MutableStateFlow<List<CallLog>>(emptyList())
+    val callLogs: StateFlow<List<CallLog>> = _callLogs.asStateFlow()
+
+    private val _contacts = MutableStateFlow<List<Profile>>(emptyList())
+    val contacts: StateFlow<List<Profile>> = _contacts.asStateFlow()
+
+    private val _isLoading = MutableStateFlow(true)
+    val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
+
+    private var hasLoadedOnce = false
+
+    fun primeFromCache(currentUserId: String) {
+        if (currentUserId.isBlank()) {
+            _isLoading.value = false
+            return
+        }
+        val cachedLogs = Supabase.getCachedCallLogs(currentUserId)
+        val hasVisited = PersistentCache.getString("calls_visited_$currentUserId") == "true"
+        if (cachedLogs.isNotEmpty()) {
+            _callLogs.value = cachedLogs
+            _isLoading.value = false
+            hasLoadedOnce = true
+        } else if (hasVisited) {
+            _isLoading.value = false
+            hasLoadedOnce = true
+        }
+
+        val cachedContactsJson = PersistentCache.getString("cached_call_contacts_$currentUserId")
+        if (!cachedContactsJson.isNullOrEmpty() && _contacts.value.isEmpty()) {
+            try {
+                val decoded = json.decodeFromString<List<Profile>>(cachedContactsJson)
+                _contacts.value = decoded
+                decoded.forEach { Supabase.cacheProfile(it) }
+            } catch (_: Exception) {}
+        }
+    }
+
+    fun loadCalls(currentUserId: String, forceRefresh: Boolean = false) {
+        if (currentUserId.isBlank()) {
+            _isLoading.value = false
+            return
+        }
+        primeFromCache(currentUserId)
+        if (hasLoadedOnce && !forceRefresh) {
+            return
+        }
+
+        screenModelScope.launch {
+            try {
+                val freshLogs = Supabase.fetchCallLogs(currentUserId)
+                // Merge fresh logs on top of cached logs so new calls appear at the top seamlessly
+                val merged = (freshLogs + _callLogs.value)
+                    .distinctBy { it.id }
+                    .sortedByDescending { it.createdAt ?: "" }
+                _callLogs.value = merged
+                Supabase.saveCachedCallLogs(currentUserId, merged)
+                PersistentCache.saveString("calls_visited_$currentUserId", "true")
+            } catch (_: Exception) {
+                // Keep cached logs when offline
+            } finally {
+                hasLoadedOnce = true
+                _isLoading.value = false
+            }
+
+            try {
+                val freshContacts = Supabase.fetchFollowers(currentUserId)
+                if (freshContacts.isNotEmpty()) {
+                    _contacts.value = freshContacts
+                    freshContacts.forEach { Supabase.cacheProfile(it) }
+                    PersistentCache.saveString(
+                        "cached_call_contacts_$currentUserId",
+                        json.encodeToString(freshContacts)
+                    )
+                }
+            } catch (_: Exception) {}
+        }
+    }
+}
 
 class CallsScreen : Screen {
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable
     override fun Content() {
         val navigator = LocalNavigator.current
-        val scope = rememberCoroutineScope()
-        var callLogs by remember { mutableStateOf<List<CallLog>>(emptyList()) }
-        var contacts by remember { mutableStateOf<List<Profile>>(emptyList()) }
-        var isLoading by remember { mutableStateOf(true) }
         val session = Supabase.client.auth.currentSessionOrNull()
         val currentUserId = session?.user?.id ?: ""
+
+        val screenModel = rememberScreenModel {
+            CallsScreenModel().apply { primeFromCache(currentUserId) }
+        }
+        // Ensure cache is primed synchronously if currentUserId became available
+        remember(currentUserId) {
+            screenModel.primeFromCache(currentUserId)
+            true
+        }
+
+        val callLogs by screenModel.callLogs.collectAsState()
+        val contacts by screenModel.contacts.collectAsState()
+        val isLoading by screenModel.isLoading.collectAsState()
 
         var searchQuery by remember { mutableStateOf("") }
         var selectedTabIndex by remember { mutableStateOf(0) }
@@ -52,25 +153,39 @@ class CallsScreen : Screen {
 
         LaunchedEffect(currentUserId) {
             if (currentUserId.isNotBlank()) {
-                val cachedCalls = com.nephclick.eyefield.utils.PersistentCache.getString("cached_calls_$currentUserId")
-                if (!cachedCalls.isNullOrEmpty()) {
-                    try { callLogs = kotlinx.serialization.json.Json.decodeFromString(cachedCalls) } catch(e: Exception) {}
+                while (true) {
+                    try {
+                        screenModel.loadCalls(currentUserId, forceRefresh = true)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {}
+                    delay(4000)
                 }
-                try {
-                    val freshLogs = Supabase.fetchCallLogs(currentUserId)
-                    callLogs = freshLogs
-                    com.nephclick.eyefield.utils.PersistentCache.saveString("cached_calls_$currentUserId", kotlinx.serialization.json.Json.encodeToString(kotlinx.serialization.builtins.ListSerializer(com.nephclick.eyefield.models.CallLog.serializer()), freshLogs))
-                    contacts = Supabase.fetchFollowers(currentUserId)
-                } catch (e: Exception) {}
             }
-            isLoading = false
+        }
+
+        var isCallPrivacyEnabled by remember {
+            mutableStateOf(com.nephclick.eyefield.utils.PersistentCache.getString("call_privacy_global") != "false")
+        }
+        var currentClockMs by remember { mutableStateOf(com.nephclick.eyefield.utils.getCurrentTimeMillis()) }
+        LaunchedEffect(Unit) {
+            while (true) {
+                delay(5000)
+                currentClockMs = com.nephclick.eyefield.utils.getCurrentTimeMillis()
+            }
         }
 
         val filteredLogs = callLogs.filter { log ->
             if (selectedTabIndex == 1 && log.callStatus != "missed") return@filter false
-            // Simple search filtering - in a real app, you'd fetch profiles first or join, 
-            // but we'll let the lazy column render the profile and we won't strictly filter by name here easily unless we load all profiles.
-            // For now, we just pass the list.
+            // Privacy Mode: completed call logs auto-expire after 60s when Call Privacy Mode is enabled
+            val otherId = if (log.callerId == currentUserId) log.receiverId else log.callerId
+            val isPrivateCall = isCallPrivacyEnabled && (com.nephclick.eyefield.utils.PersistentCache.getString("privacy_mode_user_$otherId") != "false")
+            if (isPrivateCall && log.callStatus != "ringing" && log.callStatus != "accepted") {
+                val createdMs = com.nephclick.eyefield.utils.parseIsoToEpochMillis(log.createdAt)
+                if (createdMs > 0L && (currentClockMs - createdMs) > 60_000L) {
+                    return@filter false
+                }
+            }
             true
         }
 
@@ -88,30 +203,107 @@ class CallsScreen : Screen {
                     Text(
                         text = stringResource(Res.string.calls),
                         style = MaterialTheme.typography.titleLarge.copy(
-                            fontWeight = FontWeight.Black, 
+                            fontWeight = FontWeight.Black,
                             fontSize = 24.sp
                         ),
                         color = MaterialTheme.colorScheme.onBackground
                     )
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        // BOOK (text-only, no icon)
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        // PRIVACY MODE Toggle — matches Light/Dark UI design language
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Box(
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (isCallPrivacyEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+                                border = androidx.compose.foundation.BorderStroke(
+                                    1.dp,
+                                    if (isCallPrivacyEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                                ),
+                                shadowElevation = 1.dp,
                                 modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(Color(0xFF1B1D29))
-                                    .clickable { navigator?.push(com.nephclick.eyefield.ui.home.BookScreen()) },
-                                contentAlignment = Alignment.Center
+                                    .size(44.dp)
+                                    .clickable {
+                                        isCallPrivacyEnabled = !isCallPrivacyEnabled
+                                        com.nephclick.eyefield.utils.PersistentCache.saveString(
+                                            "call_privacy_global",
+                                            if (isCallPrivacyEnabled) "true" else "false"
+                                        )
+                                    }
                             ) {
-                                Text(
-                                    "📖",
-                                    fontSize = 22.sp
-                                )
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = com.nephclick.eyefield.ui.components.AppIcons.ShieldLock,
+                                        contentDescription = stringResource(if (isCallPrivacyEnabled) Res.string.call_privacy_on else Res.string.call_privacy_off),
+                                        tint = if (isCallPrivacyEnabled) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(21.dp)
+                                    )
+                                }
                             }
                             Spacer(modifier = Modifier.height(4.dp))
-                            Text("BOOK", color = Color(0xFFFF9800), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = if (isCallPrivacyEnabled) "PRIVACY" else "NORMAL",
+                                color = if (isCallPrivacyEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+
+                        // ENDOCARD AI Assistant — matches Light/Dark UI design language
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                shadowElevation = 1.dp,
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clickable { navigator?.push(com.nephclick.eyefield.ui.home.AiScreen()) }
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Image(
+                                        painterResource(Res.drawable.ai_robot),
+                                        contentDescription = "Endocard",
+                                        modifier = Modifier.size(22.dp),
+                                        colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.primary)
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                "ENDOCARD",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+
+                        // BOOK — matches Light/Dark UI design language
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                shadowElevation = 1.dp,
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clickable { navigator?.push(com.nephclick.eyefield.ui.home.BookScreen()) }
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = com.nephclick.eyefield.ui.components.AppIcons.BookOpen,
+                                        contentDescription = "Book",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(21.dp)
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                "BOOK",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                     }
                 }
@@ -136,13 +328,17 @@ class CallsScreen : Screen {
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text(stringResource(Res.string.search_calls)) },
+                    placeholder = { Text(stringResource(Res.string.search_calls), color = MaterialTheme.colorScheme.onSurfaceVariant) },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                    shape = CircleShape,
+                    shape = RoundedCornerShape(16.dp),
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
                         focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.outline
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                        focusedTextColor = MaterialTheme.colorScheme.onBackground,
+                        unfocusedTextColor = MaterialTheme.colorScheme.onBackground
                     )
                 )
 
@@ -164,7 +360,7 @@ class CallsScreen : Screen {
                     )
                 }
 
-                if (isLoading) {
+                if (isLoading && callLogs.isEmpty()) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                     }
@@ -190,58 +386,54 @@ class CallsScreen : Screen {
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(bottom = 80.dp)
                     ) {
-                        items(filteredLogs) { log ->
+                        items(
+                            items = filteredLogs,
+                            key = { it.id.ifEmpty { "${it.callerId}_${it.receiverId}_${it.createdAt}" } }
+                        ) { log ->
                             val isOutgoing = log.callerId == currentUserId
                             val otherUserId = if (isOutgoing) log.receiverId else log.callerId
-                            var otherUser by remember { mutableStateOf<Profile?>(null) }
+                            // Initialize synchronously from profile cache so cached rows appear at 0ms
+                            var otherUser by remember(otherUserId) {
+                                mutableStateOf(Supabase.getCachedProfile(otherUserId))
+                            }
 
                             LaunchedEffect(otherUserId) {
                                 try {
-                                    otherUser = Supabase.fetchProfile(otherUserId)
-                                } catch(e: Exception) {}
+                                    val freshProfile = Supabase.fetchProfile(otherUserId)
+                                    if (freshProfile != null) {
+                                        otherUser = freshProfile
+                                    }
+                                } catch (_: Exception) {}
                             }
 
-                            if (otherUser != null) {
-                                // Filter locally by name if search is active
-                                if (searchQuery.isBlank() || 
-                                    (otherUser?.fullName?.contains(searchQuery, ignoreCase = true) == true) ||
-                                    (otherUser?.username?.contains(searchQuery, ignoreCase = true) == true)
+                            val displayProfile = otherUser
+                            if (displayProfile != null) {
+                                val displayNameStr = displayProfile.displayName()
+                                if (searchQuery.isBlank() ||
+                                    displayNameStr.contains(searchQuery, ignoreCase = true) ||
+                                    (displayProfile.fullName?.contains(searchQuery, ignoreCase = true) == true) ||
+                                    (displayProfile.username?.contains(searchQuery, ignoreCase = true) == true)
                                 ) {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clickable {
-                                                navigator?.push(CallScreen(otherUser!!, log.callType == "video", isIncoming = false))
+                                                navigator?.push(CallScreen(displayProfile, log.callType == "video", isIncoming = false))
                                             }
                                             .padding(horizontal = 16.dp, vertical = 12.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        if (otherUser!!.avatarUrl != null) {
-                                            AsyncImage(
-                                                model = otherUser!!.avatarUrl,
-                                                contentDescription = stringResource(Res.string.avatar),
-                                                modifier = Modifier.size(48.dp).clip(CircleShape),
-                                                contentScale = ContentScale.Crop
-                                            )
-                                        } else {
-                                            Box(
-                                                modifier = Modifier.size(48.dp).clip(CircleShape).background(Color.Gray),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Text(
-                                                    (otherUser!!.username ?: "U").take(1).uppercase(),
-                                                    color = Color.White,
-                                                    fontWeight = FontWeight.Bold,
-                                                    fontSize = 20.sp
-                                                )
-                                            }
-                                        }
+                                        UserAvatar(
+                                            avatarUrl = displayProfile.avatarUrl,
+                                            name = displayNameStr,
+                                            size = 48.dp
+                                        )
 
                                         Spacer(modifier = Modifier.width(16.dp))
 
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
-                                                text = otherUser!!.displayName(),
+                                                text = displayNameStr,
                                                 style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold),
                                                 color = if (log.callStatus == "missed" && !isOutgoing) Color.Red else MaterialTheme.colorScheme.onBackground,
                                                 maxLines = 1,
@@ -249,6 +441,13 @@ class CallsScreen : Screen {
                                             )
                                             Spacer(modifier = Modifier.height(4.dp))
                                             Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Image(
+                                                    painter = painterResource(if (log.callType == "video") Res.drawable.zoom_video else Res.drawable.phone_call_icon),
+                                                    contentDescription = if (log.callType == "video") stringResource(Res.string.video_call) else stringResource(Res.string.voice_call),
+                                                    modifier = Modifier.size(14.dp),
+                                                    colorFilter = ColorFilter.tint(if (log.callStatus == "missed" && !isOutgoing) Color.Red else MaterialTheme.colorScheme.onSurfaceVariant)
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
                                                 Text(
                                                     text = if (isOutgoing) "↗" else "↙",
                                                     color = if (log.callStatus == "missed" && !isOutgoing) Color.Red else Color.Gray,
@@ -264,17 +463,40 @@ class CallsScreen : Screen {
                                             }
                                         }
 
-                                        IconButton(onClick = {
-                                            navigator?.push(CallScreen(otherUser!!, log.callType == "video", isIncoming = false))
-                                        }) {
-                                            Image(
-                                                painterResource(if (log.callType == "video") Res.drawable.zoom_video else Res.drawable.phone_call_icon),
-                                                contentDescription = stringResource(Res.string.call),
-                                                modifier = Modifier.size(24.dp),
-                                                colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.primary)
-                                            )
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            IconButton(
+                                                onClick = {
+                                                    navigator?.push(CallScreen(displayProfile, isVideoCall = false, isIncoming = false))
+                                                },
+                                                modifier = Modifier.size(36.dp)
+                                            ) {
+                                                Image(
+                                                    painterResource(Res.drawable.phone_call_icon),
+                                                    contentDescription = stringResource(Res.string.voice_call),
+                                                    modifier = Modifier.size(20.dp),
+                                                    colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.primary)
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = {
+                                                    navigator?.push(CallScreen(displayProfile, isVideoCall = true, isIncoming = false))
+                                                },
+                                                modifier = Modifier.size(36.dp)
+                                            ) {
+                                                Image(
+                                                    painterResource(Res.drawable.zoom_video),
+                                                    contentDescription = stringResource(Res.string.video_call),
+                                                    modifier = Modifier.size(20.dp),
+                                                    colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.primary)
+                                                )
+                                            }
                                         }
                                     }
+                                    HorizontalDivider(
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                                        thickness = 0.5.dp,
+                                        modifier = Modifier.padding(start = 76.dp, end = 16.dp)
+                                    )
                                 }
                             }
                         }
@@ -296,16 +518,34 @@ class CallsScreen : Screen {
                         modifier = Modifier.padding(16.dp),
                         fontWeight = FontWeight.Bold
                     )
-                    
+
                     OutlinedTextField(
                         value = contactSearchQuery,
                         onValueChange = { contactSearchQuery = it },
-                        placeholder = { Text(stringResource(Res.string.search_followers)) },
+                        placeholder = { Text(stringResource(Res.string.search_followers), color = MaterialTheme.colorScheme.onSurfaceVariant) },
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                         singleLine = true,
-                        leadingIcon = { Text("ðŸ”Ž") }
+                        shape = RoundedCornerShape(16.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                            unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                            focusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        leadingIcon = {
+                            Icon(
+                                imageVector = com.nephclick.eyefield.ui.components.AppIcons.Search,
+                                contentDescription = stringResource(Res.string.search_followers),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     )
-                    
+
                     if (contacts.isEmpty()) {
                         Text(
                             text = stringResource(Res.string.no_followers_found_calls),
@@ -313,39 +553,26 @@ class CallsScreen : Screen {
                             color = Color.Gray
                         )
                     } else {
-                        val filteredContacts = contacts.filter { 
-                            contactSearchQuery.isBlank() || 
-                            (it.fullName?.contains(contactSearchQuery, ignoreCase = true) == true) ||
-                            (it.username?.contains(contactSearchQuery, ignoreCase = true) == true)
+                        val filteredContacts = contacts.filter {
+                            contactSearchQuery.isBlank() ||
+                                it.displayName().contains(contactSearchQuery, ignoreCase = true) ||
+                                (it.fullName?.contains(contactSearchQuery, ignoreCase = true) == true) ||
+                                (it.username?.contains(contactSearchQuery, ignoreCase = true) == true)
                         }
-                        
+
                         LazyColumn(modifier = Modifier.fillMaxWidth()) {
-                            items(filteredContacts) { contact ->
+                            items(filteredContacts, key = { it.id }) { contact ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = 16.dp, vertical = 12.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    if (contact.avatarUrl != null) {
-                                        AsyncImage(
-                                            model = contact.avatarUrl,
-                                            contentDescription = stringResource(Res.string.avatar),
-                                            modifier = Modifier.size(40.dp).clip(CircleShape),
-                                            contentScale = ContentScale.Crop
-                                        )
-                                    } else {
-                                        Box(
-                                            modifier = Modifier.size(40.dp).clip(CircleShape).background(Color.Gray),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(
-                                                (contact.username ?: "U").take(1).uppercase(),
-                                                color = Color.White,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        }
-                                    }
+                                    UserAvatar(
+                                        avatarUrl = contact.avatarUrl,
+                                        name = contact.displayName(),
+                                        size = 40.dp
+                                    )
 
                                     Spacer(modifier = Modifier.width(16.dp))
                                     Text(

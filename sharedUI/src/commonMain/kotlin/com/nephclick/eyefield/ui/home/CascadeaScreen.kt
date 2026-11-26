@@ -6,6 +6,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,19 +33,128 @@ import org.jetbrains.compose.resources.painterResource
 import com.nephclick.eyefield.Supabase
 import com.nephclick.eyefield.models.Product
 import coil3.compose.AsyncImage
+import androidx.compose.foundation.BorderStroke
+import com.nephclick.eyefield.ui.components.IosSlidingPicker
+import com.nephclick.eyefield.ui.components.AppIcons
+import com.nephclick.eyefield.theme.CascadeaMeshLightTop
+import com.nephclick.eyefield.theme.CascadeaMeshLightMid
+import com.nephclick.eyefield.theme.CascadeaMeshLightBottom
+import com.nephclick.eyefield.theme.CascadeaMeshDarkTop
+import com.nephclick.eyefield.theme.CascadeaMeshDarkMid
+import com.nephclick.eyefield.theme.CascadeaMeshDarkBottom
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.ContentScale
+import com.nephclick.eyefield.ui.adaptive.rememberAdaptive
+import io.github.jan.supabase.auth.auth
+
+private fun countryToCurrency(country: String?): String {
+    val c = country?.trim()?.lowercase() ?: return "USD"
+    return when {
+        c.contains("burundi") -> "BIF"
+        c.contains("south africa") || c.contains("afrique du sud") -> "ZAR"
+        c.contains("uganda") || c.contains("ouganda") -> "UGX"
+        c.contains("kenya") -> "KES"
+        c.contains("tanzania") || c.contains("tanzanie") -> "TZS"
+        c.contains("rwanda") -> "RWF"
+        c.contains("congo") && (c.contains("dr") || c.contains("rdc") || c.contains("dem")) -> "CDF"
+        c.contains("cameroon") || c.contains("cameroun") || c.contains("gabon") || c.contains("chad") || c.contains("tchad") || c.contains("central african") || c.contains("congo") -> "XAF"
+        c.contains("senegal") || c.contains("sénégal") || c.contains("ivory") || c.contains("ivoire") || c.contains("mali") || c.contains("burkina") || c.contains("benin") || c.contains("bénin") || c.contains("togo") || c.contains("niger") || c.contains("guinea-bissau") -> "XOF"
+        c.contains("nigeria") -> "NGN"
+        c.contains("ghana") -> "GHS"
+        c.contains("egypt") || c.contains("égypte") -> "EGP"
+        c.contains("morocco") || c.contains("maroc") -> "MAD"
+        c.contains("ethiopia") || c.contains("éthiopie") -> "ETB"
+        c.contains("zambia") || c.contains("zambie") -> "ZMW"
+        c.contains("botswana") -> "BWP"
+        c.contains("mozambique") -> "MZN"
+        c.contains("tunisia") || c.contains("tunisie") -> "TND"
+        c.contains("algeria") || c.contains("algérie") -> "DZD"
+        c.contains("sweden") || c.contains("suède") -> "SEK"
+        c.contains("norway") || c.contains("norvège") -> "NOK"
+        c.contains("denmark") || c.contains("danemark") -> "DKK"
+        c.contains("switzerland") || c.contains("suisse") -> "CHF"
+        c.contains("poland") || c.contains("pologne") -> "PLN"
+        c.contains("czech") || c.contains("tchéquie") -> "CZK"
+        c.contains("hungary") || c.contains("hongrie") -> "HUF"
+        c.contains("romania") || c.contains("roumanie") -> "RON"
+        c.contains("turkey") || c.contains("turquie") -> "TRY"
+        c.contains("united kingdom") || c.contains("uk") || c.contains("royaume-uni") -> "GBP"
+        c.contains("france") || c.contains("germany") || c.contains("allemagne") || c.contains("belgium") || c.contains("belgique") || c.contains("italy") || c.contains("spain") || c.contains("netherlands") || c.contains("portugal") || c.contains("ireland") || c.contains("austria") || c.contains("finland") -> "EUR"
+        c.contains("canada") -> "CAD"
+        c.contains("australia") -> "AUD"
+        c.contains("japan") -> "JPY"
+        c.contains("china") -> "CNY"
+        c.contains("india") -> "INR"
+        c.contains("emirates") || c.contains("uae") -> "AED"
+        c.contains("united states") || c.contains("usa") -> "USD"
+        else -> "USD"
+    }
+}
 
 class CascadeaScreen : Screen {
-    @OptIn(ExperimentalMaterial3Api::class)
+    @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
     @Composable
     override fun Content() {
         val navigator = LocalNavigator.currentOrThrow
-        var selectedCurrency by remember { mutableStateOf("UGX") }
-        val currencies = listOf("UGX", "KES", "TZS", "USD", "EUR", "GBP", "JPY", "CDF", "RWF")
+        var selectedCurrency by remember {
+            val saved = com.nephclick.eyefield.utils.PersistentCache.getString("selected_currency")
+            val initialCountry = com.nephclick.eyefield.utils.GlobalState.currentUser.value?.country
+                ?: Supabase.client.auth.currentSessionOrNull()?.user?.id?.let { Supabase.getCachedProfile(it)?.country }
+            val resolved = saved ?: countryToCurrency(initialCountry)
+            com.nephclick.eyefield.utils.GlobalState.selectedCurrency.value = resolved
+            mutableStateOf(resolved)
+        }
+        var userManuallySelectedCurrency by remember { mutableStateOf(false) }
+
+        LaunchedEffect(Unit) {
+            try {
+                val uid = Supabase.client.auth.currentSessionOrNull()?.user?.id
+                if (uid != null && !userManuallySelectedCurrency && com.nephclick.eyefield.utils.PersistentCache.getString("selected_currency").isNullOrBlank()) {
+                    val profile = Supabase.getCachedProfile(uid) ?: Supabase.fetchProfile(uid)
+                    if (!profile?.country.isNullOrBlank()) {
+                        val mapped = countryToCurrency(profile?.country)
+                        selectedCurrency = mapped
+                        com.nephclick.eyefield.utils.GlobalState.selectedCurrency.value = mapped
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+
+        val currencies = listOf(
+            // Africa
+            "BIF", "XOF", "XAF", "ZAR", "UGX", "KES", "TZS", "RWF", "CDF",
+            "NGN", "GHS", "EGP", "MAD", "ETB", "ZMW", "BWP", "MZN", "TND", "DZD",
+            // Europe
+            "EUR", "GBP", "SEK", "NOK", "DKK", "CHF", "PLN", "CZK", "HUF", "RON", "TRY",
+            // Global
+            "USD", "CAD", "AUD", "JPY", "CNY", "INR", "AED"
+        )
         val currencyFlags = mapOf(
-            "UGX" to "🇺🇬", "KES" to "🇰🇪", "TZS" to "🇹🇿", 
-            "USD" to "🇺🇸", "EUR" to "🇪🇺", "GBP" to "🇬🇧", 
-            "JPY" to "🇯🇵", "CDF" to "🇨🇩", "RWF" to "🇷🇼"
+            "BIF" to "🇧🇮", "XOF" to "🇸🇳", "XAF" to "🇨🇲", "ZAR" to "🇿🇦",
+            "UGX" to "🇺🇬", "KES" to "🇰🇪", "TZS" to "🇹🇿", "RWF" to "🇷🇼",
+            "CDF" to "🇨🇩", "NGN" to "🇳🇬", "GHS" to "🇬🇭", "EGP" to "🇪🇬",
+            "MAD" to "🇲🇦", "ETB" to "🇪🇹", "ZMW" to "🇿🇲", "BWP" to "🇧🇼",
+            "MZN" to "🇲🇿", "TND" to "🇹🇳", "DZD" to "🇩🇿",
+            "EUR" to "🇪🇺", "GBP" to "🇬🇧", "SEK" to "🇸🇪", "NOK" to "🇳🇴",
+            "DKK" to "🇩🇰", "CHF" to "🇨🇭", "PLN" to "🇵🇱", "CZK" to "🇨🇿",
+            "HUF" to "🇭🇺", "RON" to "🇷🇴", "TRY" to "🇹🇷",
+            "USD" to "🇺🇸", "CAD" to "🇨🇦", "AUD" to "🇦🇺", "JPY" to "🇯🇵",
+            "CNY" to "🇨🇳", "INR" to "🇮🇳", "AED" to "🇦🇪"
+        )
+        val currencyNames = mapOf(
+            "BIF" to "🇧🇮 Burundi (BIF)", "XOF" to "🇸🇳 CFA West (XOF)", "XAF" to "🇨🇲 CFA Central (XAF)",
+            "ZAR" to "🇿🇦 South Africa (ZAR)", "UGX" to "🇺🇬 Uganda (UGX)", "KES" to "🇰🇪 Kenya (KES)",
+            "TZS" to "🇹🇿 Tanzania (TZS)", "RWF" to "🇷🇼 Rwanda (RWF)", "CDF" to "🇨🇩 DR Congo (CDF)",
+            "NGN" to "🇳🇬 Nigeria (NGN)", "GHS" to "🇬🇭 Ghana (GHS)", "EGP" to "🇪🇬 Egypt (EGP)",
+            "MAD" to "🇲🇦 Morocco (MAD)", "ETB" to "🇪🇹 Ethiopia (ETB)", "ZMW" to "🇿🇲 Zambia (ZMW)",
+            "BWP" to "🇧🇼 Botswana (BWP)", "MZN" to "🇲🇿 Mozambique (MZN)", "TND" to "🇹🇳 Tunisia (TND)",
+            "DZD" to "🇩🇿 Algeria (DZD)",
+            "EUR" to "🇪🇺 Euro (EUR)", "GBP" to "🇬🇧 UK Pound (GBP)", "SEK" to "🇸🇪 Sweden (SEK)",
+            "NOK" to "🇳🇴 Norway (NOK)", "DKK" to "🇩🇰 Denmark (DKK)", "CHF" to "🇨🇭 Switzerland (CHF)",
+            "PLN" to "🇵🇱 Poland (PLN)", "CZK" to "🇨🇿 Czechia (CZK)", "HUF" to "🇭🇺 Hungary (HUF)",
+            "RON" to "🇷🇴 Romania (RON)", "TRY" to "🇹🇷 Turkey (TRY)",
+            "USD" to "🇺🇸 US Dollar (USD)", "CAD" to "🇨🇦 Canada (CAD)", "AUD" to "🇦🇺 Australia (AUD)",
+            "JPY" to "🇯🇵 Japan (JPY)", "CNY" to "🇨🇳 China (CNY)", "INR" to "🇮🇳 India (INR)", "AED" to "🇦🇪 UAE (AED)"
         )
         var showCurrencyDropdown by remember { mutableStateOf(false) }
 
@@ -78,12 +189,14 @@ class CascadeaScreen : Screen {
                 isSimulatingSearch = true
                 coroutineScope.launch {
                     try {
-                        val compressed = com.nephclick.eyefield.utils.compressImage(bytes)
-                        @OptIn(kotlin.io.encoding.ExperimentalEncodingApi::class)
-                        val base64Image = kotlin.io.encoding.Base64.Default.encode(compressed)
+                        val base64Image = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                            val compressed = com.nephclick.eyefield.utils.compressImage(bytes, maxWidth = 1024, maxHeight = 1024, quality = 80)
+                            @OptIn(kotlin.io.encoding.ExperimentalEncodingApi::class)
+                            kotlin.io.encoding.Base64.Default.encode(compressed)
+                        }
                         val results = com.nephclick.eyefield.utils.GoogleImageSearchService.analyzeImage(base64Image)
                         searchQuery = if (results.isNotEmpty()) results.first() else noMatchFoundMsg
-                    } catch (e: Exception) {
+                    } catch (e: Throwable) {
                         searchQuery = visualMatchFailedMsg
                     }
                     isSimulatingSearch = false
@@ -91,7 +204,7 @@ class CascadeaScreen : Screen {
                 }
             } else {
                 isSimulatingSearch = false
-                // showCameraPopup = false // keep it open or close it? usually close
+                showCameraPopup = false
             }
         }
         
@@ -106,8 +219,28 @@ class CascadeaScreen : Screen {
         
         var allProducts by remember { mutableStateOf<List<Product>>(emptyList()) }
         var isLoadingProducts by remember { mutableStateOf(true) }
+        var productRatingStats by remember { mutableStateOf<Map<String, Pair<Double, Int>>>(emptyMap()) }
+        var cascadeaPromoCards by remember { mutableStateOf<List<com.nephclick.eyefield.models.PromoCard>>(emptyList()) }
+        LaunchedEffect(Unit) {
+            cascadeaPromoCards = try { Supabase.fetchPromoCards() } catch (_: Exception) { emptyList() }
+        }
+        var liveUgxRates by remember { mutableStateOf<Map<String, Double>>(emptyMap()) }
 
         LaunchedEffect(Unit) {
+            launch {
+                try {
+                    productRatingStats = Supabase.fetchAllProductRatingStats()
+                } catch (_: Exception) {}
+            }
+            launch {
+                try {
+                    val live = Supabase.fetchLiveUgxExchangeRates()
+                    if (!live.isNullOrEmpty()) {
+                        liveUgxRates = live
+                        com.nephclick.eyefield.utils.GlobalState.liveUgxRates.value = live
+                    }
+                } catch (_: Exception) {}
+            }
             try {
                 val cached = com.nephclick.eyefield.utils.PersistentCache.getString("cached_products")
                 if (!cached.isNullOrEmpty()) {
@@ -121,25 +254,46 @@ class CascadeaScreen : Screen {
             }
         }
 
-        val baseColorScheme = MaterialTheme.colorScheme
-        val orangeColorScheme = baseColorScheme.copy(
+        val adaptive = rememberAdaptive()
+        // Grid scales with screen width: 2 columns on phones, up to 6 on large tablets/desktop.
+        val gridColumns = adaptive.columns(minItemWidth = 160.dp, min = 2, max = 6)
+        val collapsedCount = gridColumns * 2
+        val expandedCount = gridColumns * 4
+
+        val isDark = com.nephclick.eyefield.utils.GlobalState.isDarkMode.value ?: androidx.compose.foundation.isSystemInDarkTheme()
+        val cascadeaBrush = Brush.verticalGradient(
+            colors = if (isDark) {
+                listOf(CascadeaMeshDarkTop, CascadeaMeshDarkMid, CascadeaMeshDarkBottom)
+            } else {
+                listOf(CascadeaMeshLightTop, CascadeaMeshLightMid, CascadeaMeshLightBottom)
+            }
+        )
+        // Cascadea always keeps its signature vibrant Orange accent
+        val cascadeaOrangeScheme = MaterialTheme.colorScheme.copy(
             primary = Color(0xFFFF9800),
             onPrimary = Color.White,
             secondary = Color(0xFFFF9800),
             onSecondary = Color.White
         )
 
-        MaterialTheme(colorScheme = orangeColorScheme) {
-            Scaffold(
-                containerColor = MaterialTheme.colorScheme.background
-            ) { paddingValues ->
-            Column(
+        MaterialTheme(colorScheme = cascadeaOrangeScheme) {
+        Scaffold(
+            containerColor = Color.Transparent
+        ) { paddingValues ->
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .background(cascadeaBrush)
                     .padding(paddingValues)
-                    .statusBarsPadding()
+                    .statusBarsPadding(),
+                contentAlignment = Alignment.TopCenter
+            ) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = adaptive.contentMaxWidth)
+                    .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(16.dp)
+                    .padding(horizontal = adaptive.horizontalPadding, vertical = 16.dp)
             ) {
                 // Top App Bar Area
                 Row(
@@ -150,14 +304,18 @@ class CascadeaScreen : Screen {
                     Text(
                         text = "EyeField",
                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black),
-                        color = MaterialTheme.colorScheme.onBackground
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp)
                     )
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(if (adaptive.isNarrow) 6.dp else 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         // Endocard Button
                         Surface(
                             shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier.clickable { navigator.push(AiScreen()) }
                         ) {
                             Row(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -167,37 +325,31 @@ class CascadeaScreen : Screen {
                                     modifier = Modifier.size(16.dp),
                                     colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.secondary)
                                 )
+                                if (!adaptive.isNarrow) {
                                 Spacer(Modifier.width(4.dp))
-                                Text("ENDOCARD", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.secondary)
+                                Text("ENDOCARD", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.secondary, maxLines = 1)
+                                }
                             }
                         }
 
-                        // Currency Dropdown
-                        Box {
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                                modifier = Modifier.clickable { showCurrencyDropdown = true }
-                            ) {
-                                Row(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Text(currencyFlags[selectedCurrency] ?: "🏳️", style = MaterialTheme.typography.labelSmall)
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("$selectedCurrency", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.onBackground)
-                                }
-                            }
-                            DropdownMenu(
-                                expanded = showCurrencyDropdown,
-                                onDismissRequest = { showCurrencyDropdown = false }
-                            ) {
-                                currencies.forEach { currency ->
-                                    DropdownMenuItem(
-                                        text = { Text("${currencyFlags[currency]} $currency") },
-                                        onClick = {
-                                            selectedCurrency = currency
-                                            showCurrencyDropdown = false
-                                        }
-                                    )
-                                }
+                        // Currency Selector (iOS-style Sliding Picker — Auto-set from Profile Country)
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.clickable { showCurrencyDropdown = true }
+                        ) {
+                            Row(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(currencyFlags[selectedCurrency] ?: "🌍", style = MaterialTheme.typography.labelSmall)
+                                Spacer(Modifier.width(4.dp))
+                                Text(selectedCurrency, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.onSurface)
+                                Spacer(Modifier.width(3.dp))
+                                Icon(
+                                    imageVector = AppIcons.ChevronDown,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(14.dp)
+                                )
                             }
                         }
 
@@ -214,32 +366,51 @@ class CascadeaScreen : Screen {
                     }
                 }
 
-                Spacer(modifier = Modifier.height(24.dp))
+                // Divider between header and page content
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 12.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                    thickness = 0.5.dp
+                )
 
-                // Title Area
-                Row(
+                // Title Area — wraps the buttons under the title on narrow screens
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = "Cascadea",
-                        style = MaterialTheme.typography.displayMedium.copy(fontWeight = FontWeight.Black),
-                        color = MaterialTheme.colorScheme.onBackground
+                        style = when {
+                            adaptive.isNarrow -> MaterialTheme.typography.headlineLarge
+                            adaptive.isCompact -> MaterialTheme.typography.displaySmall
+                            else -> MaterialTheme.typography.displayMedium
+                        }.copy(fontWeight = FontWeight.Black),
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1
                     )
                     
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
                             onClick = { navigator.push(BookScreen()) },
                             shape = RoundedCornerShape(16.dp),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.secondary)
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                contentColor = MaterialTheme.colorScheme.secondary
+                            ),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                         ) {
                             Text(stringResource(Res.string.book), style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
                         }
                         OutlinedButton(
                             onClick = { navigator.push(KopeScreen()) },
                             shape = RoundedCornerShape(16.dp),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.secondary)
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                contentColor = MaterialTheme.colorScheme.secondary
+                            ),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                         ) {
                             Text(stringResource(Res.string.kope), style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
                         }
@@ -260,12 +431,18 @@ class CascadeaScreen : Screen {
                 TextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text(stringResource(Res.string.search_placeholder)) },
+                    placeholder = { Text(stringResource(Res.string.search_placeholder), color = MaterialTheme.colorScheme.onSurfaceVariant) },
                     modifier = Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f), RoundedCornerShape(24.dp)),
                     shape = RoundedCornerShape(24.dp),
+                    singleLine = true,
                     colors = TextFieldDefaults.colors(
                         focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                         unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        focusedTextColor = MaterialTheme.colorScheme.onBackground,
+                        unfocusedTextColor = MaterialTheme.colorScheme.onBackground,
+                        focusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        cursorColor = MaterialTheme.colorScheme.primary,
                         focusedIndicatorColor = Color.Transparent,
                         unfocusedIndicatorColor = Color.Transparent
                     ),
@@ -339,36 +516,119 @@ class CascadeaScreen : Screen {
                     }
                 }
 
-                Spacer(modifier = Modifier.height(24.dp))
+                Spacer(modifier = Modifier.height(16.dp))
 
-                Spacer(modifier = Modifier.height(24.dp))
+                // Admin-curated Cascadea Promotional Banners
+                if (cascadeaPromoCards.isNotEmpty()) {
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(cascadeaPromoCards) { promo ->
+                            Card(
+                                modifier = Modifier
+                                    .width(300.dp)
+                                    .height(150.dp)
+                                    .clickable {
+                                        val ext = promo.externalUrl?.trim()
+                                        val pId = promo.productId?.trim()
+                                        when {
+                                            ext != null && ext.startsWith("profile:") -> {
+                                                val sellerId = ext.removePrefix("profile:").trim()
+                                                if (sellerId.isNotBlank()) {
+                                                    navigator.push(com.nephclick.eyefield.ui.profile.ProfileScreen(sellerId))
+                                                }
+                                            }
+                                            !pId.isNullOrBlank() -> {
+                                                navigator.push(ProductDetailsScreen(pId))
+                                            }
+                                            ext != null && ext.startsWith("product:") -> {
+                                                val prodId = ext.removePrefix("product:").trim()
+                                                if (prodId.isNotBlank()) {
+                                                    navigator.push(ProductDetailsScreen(prodId))
+                                                }
+                                            }
+                                        }
+                                    },
+                                shape = RoundedCornerShape(18.dp),
+                                elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
+                            ) {
+                                Box(modifier = Modifier.fillMaxSize()) {
+                                    AsyncImage(
+                                        model = promo.imageUrl,
+                                        contentDescription = "Promotional Banner",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    Surface(
+                                        color = Color.Black.copy(alpha = 0.55f),
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier.align(Alignment.TopStart).padding(10.dp)
+                                    ) {
+                                        Text(
+                                            text = "Featured",
+                                            color = Color.White,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(20.dp))
+                } else {
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
 
                 // Helper for generating dynamic product list
                 @Composable
                 fun LiveProductGrid(items: List<Product>, maxItems: Int) {
                     val displayItems = items.take(maxItems)
-                    val columns = 2
+                    val columns = gridColumns
                     val rows = (displayItems.size + columns - 1) / columns
                     
                     if (displayItems.isEmpty() && !isLoadingProducts) {
                         Text(stringResource(Res.string.no_products_available), modifier = Modifier.padding(16.dp))
                     } else {
-                        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        val gap = if (adaptive.isNarrow) 10.dp else 16.dp
+                        Column(verticalArrangement = Arrangement.spacedBy(gap)) {
                             for (r in 0 until rows) {
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
                                     for (c in 0 until columns) {
                                         val index = r * columns + c
                                         if (index < displayItems.size) {
                                             val product = displayItems[index]
+                                            val stats = productRatingStats[product.id]
+                                            val realAvg = stats?.first ?: product.ratingAvg
+                                            val realReviewCount = stats?.second ?: 0
+                                            val canDeleteProduct = com.nephclick.eyefield.utils.rememberCanModerate(product.sellerId)
                                             Box(modifier = Modifier.weight(1f)) {
                                                 ProductCard(
                                                     title = product.name,
                                                     price = product.currentPrice.toString(),
                                                     productCurrency = product.currency,
                                                     targetCurrency = selectedCurrency,
-                                                    rating = "${product.ratingAvg} (${product.likesCount})",
+                                                    ratingAvg = realAvg,
+                                                    reviewCount = realReviewCount,
+                                                    liveRates = liveUgxRates,
                                                     mediaUrl = product.mediaUrls.firstOrNull(),
                                                     isLimitedEdition = product.isLimitedEdition,
+                                                    canDelete = canDeleteProduct,
+                                                    onDelete = {
+                                                        com.nephclick.eyefield.utils.GlobalState.hiddenProductIds.value =
+                                                            com.nephclick.eyefield.utils.GlobalState.hiddenProductIds.value + product.id
+                                                        allProducts = allProducts.filter { it.id != product.id }
+                                                        coroutineScope.launch {
+                                                            val ok = Supabase.deleteProduct(product.id)
+                                                            if (!ok) {
+                                                                // Server refused (RLS) — un-hide and reload so the UI doesn't lie
+                                                                com.nephclick.eyefield.utils.GlobalState.hiddenProductIds.value =
+                                                                    com.nephclick.eyefield.utils.GlobalState.hiddenProductIds.value - product.id
+                                                                try { allProducts = Supabase.fetchProducts() } catch (_: Exception) {}
+                                                            }
+                                                        }
+                                                    },
                                                     onClick = { navigator.push(ProductDetailsScreen(product.id)) }
                                                 )
                                             }
@@ -388,7 +648,7 @@ class CascadeaScreen : Screen {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(stringResource(Res.string.new_cascadea), style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold))
+                    Text(stringResource(Res.string.new_cascadea), style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold), modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp))
                     Text(
                         text = stringResource(Res.string.all_products),
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
@@ -399,7 +659,7 @@ class CascadeaScreen : Screen {
                 val visibleProducts = allProducts.filter { it.id !in com.nephclick.eyefield.utils.GlobalState.hiddenProductIds.value }
                 
                 Spacer(modifier = Modifier.height(16.dp))
-                LiveProductGrid(items = visibleProducts, maxItems = if (showMoreNew) 8 else 4)
+                LiveProductGrid(items = visibleProducts, maxItems = if (showMoreNew) expandedCount else collapsedCount)
                 TextButton(onClick = { showMoreNew = !showMoreNew }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
                     Text(if (showMoreNew) stringResource(Res.string.show_less) else stringResource(Res.string.more_new_cascadea))
                 }
@@ -408,7 +668,7 @@ class CascadeaScreen : Screen {
                 // Limited Offer Section
                 Text(stringResource(Res.string.limited_offer), style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold), color = Color.Red)
                 Spacer(modifier = Modifier.height(16.dp))
-                LiveProductGrid(items = visibleProducts.filter { it.isLimitedEdition }, maxItems = if (showMoreLimited) 8 else 4)
+                LiveProductGrid(items = visibleProducts.filter { it.isLimitedEdition }, maxItems = if (showMoreLimited) expandedCount else collapsedCount)
                 TextButton(onClick = { showMoreLimited = !showMoreLimited }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
                     Text(if (showMoreLimited) stringResource(Res.string.show_less) else stringResource(Res.string.more_limited_offers))
                 }
@@ -417,7 +677,7 @@ class CascadeaScreen : Screen {
                 // Featured Product Section (Sorted by Likes)
                 Text(stringResource(Res.string.featured_product), style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold))
                 Spacer(modifier = Modifier.height(16.dp))
-                LiveProductGrid(items = visibleProducts.sortedByDescending { it.likesCount }, maxItems = if (showMoreFeatured) 8 else 4)
+                LiveProductGrid(items = visibleProducts.sortedByDescending { it.likesCount }, maxItems = if (showMoreFeatured) expandedCount else collapsedCount)
                 TextButton(onClick = { showMoreFeatured = !showMoreFeatured }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
                     Text(if (showMoreFeatured) stringResource(Res.string.show_less) else stringResource(Res.string.more_featured))
                 }
@@ -426,12 +686,13 @@ class CascadeaScreen : Screen {
                 // Best for Value Products Section (Sorted by Price)
                 Text(stringResource(Res.string.best_for_value), style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold))
                 Spacer(modifier = Modifier.height(16.dp))
-                LiveProductGrid(items = visibleProducts.sortedBy { it.currentPrice }, maxItems = if (showMoreBestValue) 8 else 4)
+                LiveProductGrid(items = visibleProducts.sortedBy { it.currentPrice }, maxItems = if (showMoreBestValue) expandedCount else collapsedCount)
                 TextButton(onClick = { showMoreBestValue = !showMoreBestValue }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
                     Text(if (showMoreBestValue) stringResource(Res.string.show_less) else stringResource(Res.string.more_value_products))
                 }
                 
                 Spacer(modifier = Modifier.height(80.dp)) // padding for bottom nav
+            }
             }
         }
 
@@ -483,68 +744,58 @@ class CascadeaScreen : Screen {
                     Text(stringResource(Res.string.filters), style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold))
                     
                     // Filter Category
-                    ExposedDropdownMenuBox(
-                        expanded = showFilterCategoryDropdown,
-                        onExpandedChange = { showFilterCategoryDropdown = it }
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().clickable { showFilterCategoryDropdown = true },
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
                     ) {
-                        OutlinedTextField(
-                            value = selectedFilterCategory,
-                            onValueChange = {},
-                            readOnly = true,
-                            label = { Text(stringResource(Res.string.main_category)) },
-                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = showFilterCategoryDropdown) },
-                            modifier = Modifier.menuAnchor().fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp)
-                        )
-                        ExposedDropdownMenu(
-                            expanded = showFilterCategoryDropdown,
-                            onDismissRequest = { showFilterCategoryDropdown = false }
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            filterCategories.forEach { cat ->
-                                DropdownMenuItem(
-                                    text = { Text(cat) },
-                                    onClick = {
-                                        selectedFilterCategory = cat
-                                        showFilterCategoryDropdown = false
-                                    }
+                            Column {
+                                Text(stringResource(Res.string.main_category), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = if (selectedFilterCategory.isNotBlank()) selectedFilterCategory else "All categories",
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
+                            Text("⌄", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
 
                     // Filter Price
-                    ExposedDropdownMenuBox(
-                        expanded = showFilterPriceDropdown,
-                        onExpandedChange = { showFilterPriceDropdown = it }
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().clickable { showFilterPriceDropdown = true },
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
                     ) {
-                        OutlinedTextField(
-                            value = selectedFilterPrice,
-                            onValueChange = {},
-                            readOnly = true,
-                            label = { Text(stringResource(Res.string.price_range)) },
-                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = showFilterPriceDropdown) },
-                            modifier = Modifier.menuAnchor().fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp)
-                        )
-                        ExposedDropdownMenu(
-                            expanded = showFilterPriceDropdown,
-                            onDismissRequest = { showFilterPriceDropdown = false }
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            mockPrices.forEach { priceRange ->
-                                DropdownMenuItem(
-                                    text = { Text(priceRange) },
-                                    onClick = {
-                                        selectedFilterPrice = priceRange
-                                        showFilterPriceDropdown = false
-                                    }
+                            Column {
+                                Text(stringResource(Res.string.price_range), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = if (selectedFilterPrice.isNotBlank()) selectedFilterPrice else "Any price",
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
+                            Text("⌄", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
 
                     // Filter Types
                     Text(stringResource(Res.string.type), style = MaterialTheme.typography.titleSmall)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         filterTypes.forEach { fType ->
                             FilterChip(
                                 selected = selectedFilterType == fType,
@@ -567,39 +818,147 @@ class CascadeaScreen : Screen {
                 }
             }
         }
+
+        if (showCurrencyDropdown) {
+            val currencyLabels = currencies.map { currencyNames[it] ?: it }
+            IosSlidingPicker(
+                title = stringResource(Res.string.select_currency),
+                items = currencyLabels,
+                selectedItem = currencyNames[selectedCurrency] ?: selectedCurrency,
+                searchable = true,
+                searchPlaceholder = stringResource(Res.string.search_currency_placeholder),
+                onItemSelected = { label ->
+                    val code = label.substringAfterLast("(").substringBefore(")").ifBlank { label }
+                    selectedCurrency = code
+                    com.nephclick.eyefield.utils.GlobalState.selectedCurrency.value = code
+                    com.nephclick.eyefield.utils.PersistentCache.saveString("selected_currency", code)
+                    userManuallySelectedCurrency = true
+                    showCurrencyDropdown = false
+                },
+                onDismissRequest = { showCurrencyDropdown = false }
+            )
+        }
+
+        if (showFilterCategoryDropdown) {
+            IosSlidingPicker(
+                title = stringResource(Res.string.main_category),
+                items = listOf("All categories") + filterCategories,
+                selectedItem = if (selectedFilterCategory.isNotBlank()) selectedFilterCategory else "All categories",
+                onItemSelected = { cat ->
+                    selectedFilterCategory = if (cat == "All categories") "" else cat
+                    showFilterCategoryDropdown = false
+                },
+                onDismissRequest = { showFilterCategoryDropdown = false }
+            )
+        }
+
+        if (showFilterPriceDropdown) {
+            IosSlidingPicker(
+                title = stringResource(Res.string.price_range),
+                items = listOf("Any price") + mockPrices,
+                selectedItem = if (selectedFilterPrice.isNotBlank()) selectedFilterPrice else "Any price",
+                onItemSelected = { priceRange ->
+                    selectedFilterPrice = if (priceRange == "Any price") "" else priceRange
+                    showFilterPriceDropdown = false
+                },
+                onDismissRequest = { showFilterPriceDropdown = false }
+            )
+        }
+        }
+    }
+
+    private fun normalizeCurrencyCode(raw: String): String {
+        val c = raw.trim().uppercase()
+        return when (c) {
+            "$", "US$", "DOLLAR", "DOLLARS" -> "USD"
+            "€", "EURO" -> "EUR"
+            "£", "POUND" -> "GBP"
+            "FCFA", "CFA" -> "XOF"
+            "USH", "UGSH" -> "UGX"
+            "KSH" -> "KES"
+            "TSH" -> "TZS"
+            "FBU" -> "BIF"
+            "FRW" -> "RWF"
+            "FC" -> "CDF"
+            else -> c.take(3).ifBlank { "USD" }
         }
     }
 
     @Composable
-    private fun ProductCard(title: String, price: String, productCurrency: String, targetCurrency: String, rating: String, mediaUrl: String?, isLimitedEdition: Boolean, onClick: () -> Unit) {
-        val ugxRates = mapOf(
+    private fun ProductCard(
+        title: String,
+        price: String,
+        productCurrency: String,
+        targetCurrency: String,
+        ratingAvg: Double,
+        reviewCount: Int,
+        liveRates: Map<String, Double>,
+        mediaUrl: String?,
+        isLimitedEdition: Boolean,
+        canDelete: Boolean = false,
+        onDelete: (() -> Unit)? = null,
+        onClick: () -> Unit
+    ) {
+        // Fallback rates relative to 1 UGX, overridden dynamically by live daily rates when fetched
+        val fallbackUgxRates = mapOf(
             "UGX" to 1.0,
-            "USD" to 0.00026,
-            "EUR" to 0.00024,
-            "GBP" to 0.00020,
+            "BIF" to 0.78,
+            "XOF" to 0.165,
+            "XAF" to 0.165,
+            "ZAR" to 0.0049,
             "KES" to 0.035,
-            "TZS" to 0.67,
-            "JPY" to 0.040,
-            "CDF" to 0.73,
-            "RWF" to 0.35
+            "TZS" to 0.69,
+            "RWF" to 0.36,
+            "CDF" to 0.76,
+            "NGN" to 0.42,
+            "GHS" to 0.0041,
+            "EGP" to 0.013,
+            "MAD" to 0.0027,
+            "ETB" to 0.032,
+            "ZMW" to 0.0072,
+            "BWP" to 0.0036,
+            "MZN" to 0.017,
+            "TND" to 0.00084,
+            "DZD" to 0.036,
+            "EUR" to 0.00025,
+            "GBP" to 0.00021,
+            "SEK" to 0.00285,
+            "NOK" to 0.00295,
+            "DKK" to 0.00185,
+            "CHF" to 0.00024,
+            "PLN" to 0.00107,
+            "CZK" to 0.0063,
+            "HUF" to 0.098,
+            "RON" to 0.00123,
+            "TRY" to 0.0092,
+            "USD" to 0.00027,
+            "CAD" to 0.00037,
+            "AUD" to 0.00041,
+            "JPY" to 0.041,
+            "CNY" to 0.00195,
+            "INR" to 0.0228,
+            "AED" to 0.00099
         )
-        val productRate = ugxRates[productCurrency] ?: 1.0
-        val targetRate = ugxRates[targetCurrency] ?: 1.0
-
-        val convertedPrice = try {
-            val basePrice = price.toDouble()
-            // Convert to UGX first, then to target currency
-            val priceInUgx = basePrice / productRate
-            priceInUgx * targetRate
-        } catch (e: Exception) {
-            0.0
+        val basePrice = price.toDoubleOrNull() ?: 0.0
+        val priceString = com.nephclick.eyefield.utils.CurrencyConverter.formatConverted(
+            amount = basePrice,
+            fromCurrency = productCurrency,
+            toCurrency = targetCurrency,
+            liveRates = liveRates
+        )
+        val formattedRating = if (reviewCount > 0 || ratingAvg > 0.0) {
+            val rounded = ((ratingAvg * 10.0).toInt() / 10.0)
+            "★ $rounded ($reviewCount)"
+        } else {
+            "★ 0.0 (0)"
         }
-        // Format price simply for mock
-        val priceString = "${targetCurrency} ${formatPrice(convertedPrice)}"
+        val adaptive = rememberAdaptive()
 
         Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+            shadowElevation = 2.dp,
             modifier = Modifier.fillMaxWidth().aspectRatio(0.75f).clickable { onClick() }
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
@@ -615,48 +974,126 @@ class CascadeaScreen : Screen {
                     Box(modifier = Modifier.fillMaxSize().background(Color.DarkGray.copy(alpha = 0.2f)))
                 }
 
-                // Overlay container for text at the bottom
+                // Price Pill on TOP of product card (Reference Image 3 style with Orange accent)
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color(0xFFFF9800),
+                    shadowElevation = 3.dp,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp)
+                ) {
+                    Text(
+                        text = priceString,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Black),
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+
+                if (isLimitedEdition) {
+                    Surface(
+                        color = Color(0xFFEF4444),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.align(Alignment.TopStart).padding(8.dp)
+                    ) {
+                        Text(
+                            text = "Limited",
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+
+                if (canDelete && onDelete != null) {
+                    var showCardMenu by remember { mutableStateOf(false) }
+                    var showCardDeleteConfirm by remember { mutableStateOf(false) }
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(start = 8.dp, top = if (isLimitedEdition) 34.dp else 8.dp)
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.6f),
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clickable { showCardMenu = true }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = AppIcons.MoreVertical,
+                                    contentDescription = stringResource(Res.string.more_options),
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                        DropdownMenu(
+                            expanded = showCardMenu,
+                            onDismissRequest = { showCardMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = AppIcons.Trash,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                text = {
+                                    Text(
+                                        text = stringResource(Res.string.delete_product),
+                                        color = MaterialTheme.colorScheme.error,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                },
+                                onClick = {
+                                    showCardMenu = false
+                                    showCardDeleteConfirm = true
+                                }
+                            )
+                        }
+                        if (showCardDeleteConfirm) {
+                            com.nephclick.eyefield.ui.components.ConfirmDeleteDialog(
+                                title = stringResource(Res.string.delete_product),
+                                message = stringResource(Res.string.delete_product_confirm),
+                                onConfirm = {
+                                    showCardDeleteConfirm = false
+                                    onDelete()
+                                },
+                                onDismiss = { showCardDeleteConfirm = false }
+                            )
+                        }
+                    }
+                }
+
+                // Bottom Overlay: Title + Real Rating & Review Count
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .fillMaxWidth()
-                        .background(Color.Black.copy(alpha = 0.6f))
-                        .padding(12.dp)
+                        .background(Color.Black.copy(alpha = 0.65f))
+                        .padding(if (adaptive.isNarrow) 8.dp else 10.dp)
                 ) {
                     Text(
                         text = title,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        style = (if (adaptive.isNarrow) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium).copy(fontWeight = FontWeight.Bold),
                         color = Color.White,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = priceString,
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.secondary
+                        text = formattedRating,
+                        maxLines = 1,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = Color(0xFFFFC107)
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "★ $rating",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White
-                    )
-                }
-
-                if (isLimitedEdition) {
-                    Surface(
-                        color = Color.Red,
-                        shape = RoundedCornerShape(topStart = 16.dp, bottomEnd = 8.dp),
-                        modifier = Modifier.align(Alignment.TopStart)
-                    ) {
-                        Text(
-                            text = "Limited Edition",
-                            color = Color.White,
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
                 }
             }
         }

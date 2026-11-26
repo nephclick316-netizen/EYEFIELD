@@ -29,11 +29,22 @@ data class Profile(
  * Returns the best available display name for this profile.
  * Priority: fullName → username → email prefix → "User"
  */
-fun Profile.displayName(): String =
-    fullName?.takeIf { it.isNotBlank() }
-    ?: username?.takeIf { it.isNotBlank() }
-    ?: email.substringBefore("@").takeIf { it.isNotBlank() }
-    ?: "User"
+fun Profile.displayName(): String {
+    if (!fullName.isNullOrBlank()) return fullName
+    if (!username.isNullOrBlank()) return username
+    val emailPrefix = email.substringBefore("@").trim()
+    if (emailPrefix.isNotBlank()) {
+        return emailPrefix.replace(".", " ")
+            .replace("_", " ")
+            .replace("-", " ")
+            .split(" ")
+            .filter { it.isNotBlank() }
+            .joinToString(" ") { word ->
+                word.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+            }
+    }
+    return "User"
+}
 
 @Serializable
 data class Business(

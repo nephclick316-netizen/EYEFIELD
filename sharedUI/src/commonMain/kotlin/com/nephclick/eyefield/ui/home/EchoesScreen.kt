@@ -4,6 +4,8 @@ import org.jetbrains.compose.resources.stringResource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -46,6 +48,10 @@ import coil3.compose.SubcomposeAsyncImage
 import org.jetbrains.compose.resources.painterResource
 import com.nephclick.eyefield.ui.auth.LoginScreen
 import com.nephclick.eyefield.ui.profile.ProfileScreen
+import androidx.compose.foundation.BorderStroke
+import com.nephclick.eyefield.ui.components.UserAvatar
+import com.nephclick.eyefield.ui.components.IosSlidingPicker
+import com.nephclick.eyefield.utils.GlobalState
 import eyefield.sharedui.generated.resources.*
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
@@ -61,28 +67,9 @@ class EchoesScreen : Screen {
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable
     override fun Content() {
-        val isDark = androidx.compose.foundation.isSystemInDarkTheme()
-        val themeColors = if (isDark) {
-            darkColorScheme(
-                background = Color(0xFF0F111A),
-                surface = Color(0xFF1B1D29),
-                onBackground = Color.White,
-                onSurface = Color.White,
-                primary = Color(0xFF151943),
-                onPrimary = Color.White,
-                secondary = Color(0xFF1A1FCD)
-            )
-        } else {
-            lightColorScheme(
-                background = Color(0xFFF5F7FA),
-                surface = Color.White,
-                onBackground = Color.Black,
-                onSurface = Color.Black,
-                primary = Color(0xFFE8EAF6),
-                onPrimary = Color.Black,
-                secondary = Color(0xFF1A1FCD)
-            )
-        }
+        val isDark = GlobalState.isDarkMode.value ?: androidx.compose.foundation.isSystemInDarkTheme()
+        // Inherit the active EyeFieldTheme (Light/Dark + user-selected Accent Color Palette)
+        val themeColors = MaterialTheme.colorScheme
 
         var currentUserProfile by remember { mutableStateOf<Profile?>(null) }
         val navigator = LocalNavigator.current
@@ -101,12 +88,36 @@ class EchoesScreen : Screen {
         var selectedFilter by remember { mutableStateOf("All") }
         var isLoading by remember { mutableStateOf(true) }
         val scope = rememberCoroutineScope()
-        var currentUserId by remember { mutableStateOf("") }
+        val authSessionStatus by Supabase.client.auth.sessionStatus.collectAsState()
+        val liveSessionUser = remember(authSessionStatus) { Supabase.client.auth.currentSessionOrNull()?.user }
+        var currentUserId by remember {
+            mutableStateOf(
+                liveSessionUser?.id
+                    ?: com.nephclick.eyefield.utils.GlobalState.currentUser.value?.id
+                    ?: com.nephclick.eyefield.utils.PersistentCache.getString("last_logged_in_user_id")
+                    ?: ""
+            )
+        }
+        LaunchedEffect(liveSessionUser?.id) {
+            val uid = liveSessionUser?.id ?: com.nephclick.eyefield.utils.GlobalState.currentUser.value?.id
+            if (!uid.isNullOrBlank()) {
+                currentUserId = uid
+                com.nephclick.eyefield.utils.PersistentCache.saveString("last_logged_in_user_id", uid)
+            }
+        }
+        val currentEmail = remember(authSessionStatus) {
+            (liveSessionUser?.email ?: com.nephclick.eyefield.utils.GlobalState.currentUser.value?.email ?: "").lowercase()
+        }
+        val isAdminUser = com.nephclick.eyefield.utils.AdminAccess.isAdminEmail(currentEmail)
 
         // Pulse viewer state
         var selectedPulseIndex by remember { mutableStateOf(0) }
         var selectedPulses by remember { mutableStateOf<List<Pulse>>(emptyList()) }
         var gridColumns by remember { mutableStateOf(2) }
+        // Pulse pending deletion — shown in a confirmation dialog so a stray tap can't delete it
+        var pulseToDelete by remember { mutableStateOf<Pulse?>(null) }
+        var isDeletingPulse by remember { mutableStateOf(false) }
+        var pulseDeleteError by remember { mutableStateOf<String?>(null) }
 
         // Add Post form state
         val postMediaUrls = remember { mutableStateListOf<String>() }
@@ -128,6 +139,8 @@ class EchoesScreen : Screen {
 
         var showTrimmerDialog by remember { mutableStateOf(false) }
         var videoToTrim by remember { mutableStateOf<ByteArray?>(null) }
+        var videoToTrimIsPulse by remember { mutableStateOf(false) }
+        var pulseErrorMsg by remember { mutableStateOf<String?>(null) }
 
         val handlePostMediaPicked: (ByteArray?, String?) -> Unit = { bytes, ext ->
             if (bytes != null) {
@@ -184,12 +197,59 @@ class EchoesScreen : Screen {
             }
         }
 
-        val postCameraLauncher = rememberCameraLauncher(onImagePicked = { handlePostMediaPicked(it, "jpg") })
+        var pendingEditPhotoBytes by remember { mutableStateOf<ByteArray?>(null) }
+        var pendingEditIsPulse by remember { mutableStateOf(false) }
+
+        val postCameraLauncher = rememberCameraLauncher(onImagePicked = { bytes ->
+            if (bytes != null) {
+                pendingEditIsPulse = false
+                pendingEditPhotoBytes = bytes
+            }
+        })
         val postVideoCameraLauncher = com.nephclick.eyefield.utils.rememberVideoCameraLauncher(onVideoPicked = handlePostMediaPicked)
-        val postImageGalleryLauncher = rememberGalleryLauncher(onImagePicked = { handlePostMediaPicked(it, "jpg") })
+        val postImageGalleryLauncher = rememberGalleryLauncher(onImagePicked = { bytes ->
+            if (bytes != null) {
+                pendingEditIsPulse = false
+                pendingEditPhotoBytes = bytes
+            }
+        })
         val postVideoGalleryLauncher = com.nephclick.eyefield.utils.rememberVideoGalleryLauncher(onVideoPicked = handlePostMediaPicked)
-        val pulseCameraLauncher = rememberCameraLauncher(onImagePicked = handlePulseImagePicked)
-        val pulseGalleryLauncher = rememberGalleryLauncher(onImagePicked = handlePulseImagePicked)
+        val pulseCameraLauncher = rememberCameraLauncher(onImagePicked = { bytes ->
+            if (bytes != null) {
+                pendingEditIsPulse = true
+                pendingEditPhotoBytes = bytes
+            }
+        })
+        val pulseGalleryLauncher = rememberGalleryLauncher(onImagePicked = { bytes ->
+            if (bytes != null) {
+                pendingEditIsPulse = true
+                pendingEditPhotoBytes = bytes
+            }
+        })
+        val pulseVideoGalleryLauncher = com.nephclick.eyefield.utils.rememberVideoGalleryLauncher(onVideoPicked = { bytes, _ ->
+            if (bytes != null) {
+                videoToTrimIsPulse = true
+                videoToTrim = bytes
+                showTrimmerDialog = true
+            }
+        })
+
+        if (pendingEditPhotoBytes != null) {
+            com.nephclick.eyefield.ui.components.ProPhotoEditorDialog(
+                imageBytes = pendingEditPhotoBytes!!,
+                basicMode = false,
+                onDismiss = { pendingEditPhotoBytes = null },
+                onApply = { editedBytes ->
+                    val isPulse = pendingEditIsPulse
+                    pendingEditPhotoBytes = null
+                    if (isPulse) {
+                        handlePulseImagePicked(editedBytes)
+                    } else {
+                        handlePostMediaPicked(editedBytes, "jpg")
+                    }
+                }
+            )
+        }
 
         // Fetch data on load
         LaunchedEffect(Unit) {
@@ -251,87 +311,115 @@ class EchoesScreen : Screen {
             Scaffold(
                 containerColor = MaterialTheme.colorScheme.background,
                 topBar = {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .statusBarsPadding()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "EyeField",
-                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black, fontSize = 24.sp),
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = androidx.compose.foundation.BorderStroke(1.dp, Color.DarkGray)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp).clickable { /* navigator?.push(AiScreen()) */ },
-                                    verticalAlignment = Alignment.CenterVertically
+                    Column {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .statusBarsPadding()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "EyeField",
+                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black, fontSize = 24.sp),
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    shadowElevation = 1.dp,
+                                    modifier = Modifier.clickable { navigator?.push(AiScreen()) }
                                 ) {
-                                    Image(painterResource(Res.drawable.ai_robot), contentDescription = "Endocard", modifier = Modifier.size(16.dp), colorFilter = ColorFilter.tint(Color(0xFFFF9800)))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("ENDOCARD", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = Color(0xFFFF9800))
-                                }
-                            }
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surface,
-                                border = androidx.compose.foundation.BorderStroke(1.dp, Color.DarkGray),
-                                modifier = Modifier.size(36.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize().clickable { showNotifications = true }) {
-                                    Image(painterResource(Res.drawable.bell), contentDescription = "Bell", modifier = Modifier.size(20.dp), colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.onSurface))
-                                    DropdownMenu(
-                                        expanded = showNotifications,
-                                        onDismissRequest = { showNotifications = false }
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text(stringResource(Res.string.notifications), modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp), fontWeight = FontWeight.Bold)
-                                        HorizontalDivider()
-                                        if (notifications.isEmpty()) {
-                                            Text(stringResource(Res.string.no_new_notifications), modifier = Modifier.padding(16.dp), color = Color.Gray)
-                                        } else {
-                                            Column(modifier = Modifier.width(300.dp).heightIn(max = 400.dp)) {
-                                                notifications.forEach { notification ->
-                                                    DropdownMenuItem(
-                                                        text = {
-                                                            Column {
-                                                                Text(notification.title, fontWeight = FontWeight.Bold)
-                                                                Text(notification.message, style = MaterialTheme.typography.bodySmall, color = Color.Gray)
-                                                            }
-                                                        },
-                                                        onClick = { showNotifications = false }
-                                                    )
-                                                    HorizontalDivider()
-                                                }
+                                        Image(
+                                            painterResource(Res.drawable.ai_robot),
+                                            contentDescription = "Endocard",
+                                            modifier = Modifier.size(16.dp),
+                                            colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.primary)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            "ENDOCARD",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    shadowElevation = 1.dp,
+                                    modifier = Modifier.size(38.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize().clickable {
+                                        showNotifications = true
+                                        if (currentUserId.isNotBlank()) {
+                                            scope.launch {
+                                                try {
+                                                    val dbNotifs = Supabase.fetchNotifications(currentUserId)
+                                                    val chatRooms = Supabase.fetchChatRooms(currentUserId)
+                                                    val msgNotifs = chatRooms.filter { !it.lastMessage.isNullOrBlank() }.take(8).map { room ->
+                                                        com.nephclick.eyefield.models.Notification(
+                                                            id = "msg_${room.id}",
+                                                            userId = currentUserId,
+                                                            title = "New Message",
+                                                            message = room.lastMessage ?: "",
+                                                            createdAt = room.lastMessageTime
+                                                        )
+                                                    }
+                                                    val combined = (dbNotifs + msgNotifs)
+                                                        .distinctBy { it.id }
+                                                        .sortedByDescending { it.createdAt ?: "" }
+                                                    notifications = combined
+                                                } catch (_: Exception) {}
                                             }
+                                        }
+                                    }) {
+                                        Image(
+                                            painterResource(Res.drawable.bell),
+                                            contentDescription = "Bell",
+                                            modifier = Modifier.size(20.dp),
+                                            colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.onSurface)
+                                        )
+                                        if (notifications.isNotEmpty()) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(top = 5.dp, end = 5.dp)
+                                                    .size(8.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color(0xFFEF4444))
+                                            )
                                         }
                                     }
                                 }
-                            }
-                            if (isUploadingPost || isUploadingPulse) {
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    val pct = when {
-                                        isUploadingPost -> ((postUploadProgresses.maxOrNull() ?: 0f) * 100).toInt()
-                                        isUploadingPulse -> (pulseUploadProgress * 100).toInt()
-                                        else -> 0
+                                if (isUploadingPost || isUploadingPulse) {
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        val pct = when {
+                                            isUploadingPost -> ((postUploadProgresses.maxOrNull() ?: 0f) * 100).toInt()
+                                            isUploadingPulse -> (pulseUploadProgress * 100).toInt()
+                                            else -> 0
+                                        }
+                                        CircularProgressIndicator(progress = when {
+                                            isUploadingPost -> (postUploadProgresses.maxOrNull() ?: 0f)
+                                            isUploadingPulse -> pulseUploadProgress
+                                            else -> 0f
+                                        }, modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Uploading $pct%", style = MaterialTheme.typography.labelSmall)
                                     }
-                                    CircularProgressIndicator(progress = when {
-                                        isUploadingPost -> (postUploadProgresses.maxOrNull() ?: 0f)
-                                        isUploadingPulse -> pulseUploadProgress
-                                        else -> 0f
-                                    }, modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Uploading $pct%", style = MaterialTheme.typography.labelSmall)
                                 }
                             }
                         }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
                     }
                 }
             ) { paddingValues ->
@@ -370,7 +458,7 @@ class EchoesScreen : Screen {
                                                     contentScale = ContentScale.Crop
                                                 )
                                             } else {
-                                                Box(modifier = Modifier.fillMaxSize().background(Color.Gray))
+                                                UserAvatar(avatarUrl = null, name = currentUserProfile?.displayName() ?: "User", shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxSize())
                                             }
                                             Box(
                                                 modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.3f)).clickable { 
@@ -417,7 +505,7 @@ class EchoesScreen : Screen {
                                                     contentScale = ContentScale.Crop
                                                 )
                                             } else {
-                                                Box(modifier = Modifier.fillMaxSize().background(Color.Gray))
+                                                UserAvatar(avatarUrl = null, name = profile?.displayName() ?: profile?.username ?: "User", shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxSize())
                                             }
                                         }
                                         Spacer(modifier = Modifier.height(4.dp))
@@ -427,62 +515,53 @@ class EchoesScreen : Screen {
                             }
                         }
 
-                        // Search Bar + FAB
+                        // Search Bar + FAB — Reference Image clean floating card style
                         item {
                             Row(
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 OutlinedTextField(
                                     value = searchQuery,
                                     onValueChange = { searchQuery = it },
-                                    placeholder = { Text(stringResource(Res.string.search_echoes), color = Color.Gray) },
+                                    placeholder = { Text(stringResource(Res.string.search_echoes), color = MaterialTheme.colorScheme.onSurfaceVariant) },
                                     modifier = Modifier.weight(1f).height(52.dp),
-                                    shape = RoundedCornerShape(16.dp),
+                                    shape = RoundedCornerShape(22.dp),
                                     singleLine = true,
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = com.nephclick.eyefield.ui.components.AppIcons.Search,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
                                     colors = OutlinedTextFieldDefaults.colors(
-                                        focusedContainerColor = MaterialTheme.colorScheme.primary,
-                                        unfocusedContainerColor = MaterialTheme.colorScheme.primary,
-                                        focusedBorderColor = Color.Transparent,
-                                        unfocusedBorderColor = Color.Transparent,
-                                        focusedTextColor = MaterialTheme.colorScheme.onPrimary,
-                                        unfocusedTextColor = MaterialTheme.colorScheme.onPrimary
+                                        focusedContainerColor = MaterialTheme.colorScheme.surface,
+                                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface
                                     ),
                                     trailingIcon = {
-                                        Box {
-                                            IconButton(onClick = { showFilterDropdown = true }) {
-                                                Image(painterResource(Res.drawable.setting), contentDescription = "Filter", modifier = Modifier.size(20.dp), colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.onPrimary))
-                                            }
-                                            DropdownMenu(expanded = showFilterDropdown, onDismissRequest = { showFilterDropdown = false }) {
-                                                listOf("All", "Most liked", "Trending", "Places", "Video", "Image only").forEach { filter ->
-                                                    DropdownMenuItem(
-                                                        text = {
-                                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                                Text(filter, fontWeight = if (filter == selectedFilter) FontWeight.Bold else FontWeight.Normal)
-                                                                if (filter == selectedFilter) {
-                                                                    Spacer(modifier = Modifier.width(8.dp))
-                                                                    Text("✓", color = MaterialTheme.colorScheme.secondary)
-                                                                }
-                                                            }
-                                                        },
-                                                        onClick = { selectedFilter = filter; showFilterDropdown = false }
-                                                    )
-                                                }
-                                            }
+                                        IconButton(onClick = { showFilterDropdown = true }) {
+                                            Image(painterResource(Res.drawable.setting), contentDescription = "Filter", modifier = Modifier.size(18.dp), colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.onSurfaceVariant))
                                         }
                                     }
                                 )
 
                                 Surface(
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = MaterialTheme.colorScheme.secondary,
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    shadowElevation = 2.dp,
                                     modifier = Modifier.size(48.dp)
                                 ) {
                                     Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize().clickable { 
                                         if (currentUserId.isNotBlank()) showAddPostDialog = true else navigator?.push(LoginScreen())
                                     }) {
-                                        Text("+", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Light)
+                                        Text("+", color = MaterialTheme.colorScheme.onPrimary, fontSize = 24.sp, fontWeight = FontWeight.Medium)
                                     }
                                 }
                             }
@@ -530,24 +609,59 @@ class EchoesScreen : Screen {
 
             // ======= DIALOGS =======
 
-            // Add Pulse Dialog
+            // Add Pulse Dialog (Redesigned to match EyeField UI language + fixed ISO expiresAt)
             if (showAddPulseDialog) {
                 Dialog(onDismissRequest = {
                     showAddPulseDialog = false
                     pulseMediaUrl = null
                     pulseLinkUrl = ""
+                    pulseErrorMsg = null
                 }) {
-                    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface) {
-                        Column(modifier = Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(stringResource(Res.string.add_pulse), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                            Spacer(modifier = Modifier.height(16.dp))
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        shadowElevation = 6.dp
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(22.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = stringResource(Res.string.add_pulse),
+                                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                IconButton(
+                                    onClick = {
+                                        showAddPulseDialog = false
+                                        pulseMediaUrl = null
+                                        pulseLinkUrl = ""
+                                        pulseErrorMsg = null
+                                    },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = com.nephclick.eyefield.ui.components.AppIcons.Close,
+                                        contentDescription = stringResource(Res.string.cancel),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(14.dp))
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(140.dp)
-                                    .clip(RoundedCornerShape(16.dp))
+                                    .height(175.dp)
+                                    .clip(RoundedCornerShape(18.dp))
                                     .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.08f))
-                                    .border(1.dp, Color.Gray, RoundedCornerShape(16.dp))
+                                    .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
                                     .clickable {
                                         if (!isUploadingPulse) {
                                             showPulseImageSourceDialog = true
@@ -556,30 +670,82 @@ class EchoesScreen : Screen {
                                 contentAlignment = Alignment.Center
                             ) {
                                 if (pulseMediaUrl != null) {
-                                    AsyncImage(
-                                        model = pulseMediaUrl,
-                                        contentDescription = "Pulse media",
-                                        modifier = Modifier.fillMaxSize(),
-                                        contentScale = ContentScale.Crop
-                                    )
+                                    if (isVideoUrl(pulseMediaUrl!!)) {
+                                        com.nephclick.eyefield.utils.VideoClipPreview(
+                                            path = pulseMediaUrl!!,
+                                            clipStartMs = 0L,
+                                            clipEndMs = 0L,
+                                            muted = false,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    } else {
+                                        AsyncImage(
+                                            model = pulseMediaUrl,
+                                            contentDescription = "Pulse media",
+                                            modifier = Modifier.fillMaxSize(),
+                                            contentScale = ContentScale.Crop
+                                        )
+                                    }
                                 } else if (isUploadingPulse) {
-                                    CircularProgressIndicator()
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                                        if (pulseUploadProgress > 0f) {
+                                            Spacer(modifier = Modifier.height(8.dp))
+                                            Text("${(pulseUploadProgress * 100).toInt()}%", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
                                 } else {
                                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Image(painterResource(Res.drawable.image_custom), contentDescription = "Upload", modifier = Modifier.size(32.dp), colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.onSurface))
-                                        Text(stringResource(Res.string.upload_pulse_media), style = MaterialTheme.typography.labelSmall, color = Color.Gray, modifier = Modifier.padding(top = 8.dp))
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                            modifier = Modifier.size(52.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Image(
+                                                    painterResource(Res.drawable.image_custom),
+                                                    contentDescription = "Upload",
+                                                    modifier = Modifier.size(26.dp),
+                                                    colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.primary)
+                                                )
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.height(10.dp))
+                                        Text(
+                                            text = stringResource(Res.string.upload_pulse_media),
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = "Photo or Video • Filters & Trim included",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
                                     }
                                 }
                             }
-                            Spacer(modifier = Modifier.height(16.dp))
+                            Spacer(modifier = Modifier.height(10.dp))
+                            // Quick Video button for Pulse
+                            OutlinedButton(
+                                onClick = { if (!isUploadingPulse) pulseVideoGalleryLauncher() },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Add Video to Pulse (with Video Studio)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                            Spacer(modifier = Modifier.height(12.dp))
                             OutlinedTextField(
                                 value = pulseLinkUrl,
                                 onValueChange = { pulseLinkUrl = it },
                                 placeholder = { Text(stringResource(Res.string.share_url_link)) },
                                 modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 singleLine = true
                             )
+                            if (pulseErrorMsg != null) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(pulseErrorMsg!!, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                            }
 
                             Spacer(modifier = Modifier.height(16.dp))
 
@@ -587,20 +753,30 @@ class EchoesScreen : Screen {
                                 onClick = {
                                     scope.launch {
                                         try {
+                                            pulseErrorMsg = null
+                                            val uid = currentUserId.ifBlank {
+                                                Supabase.client.auth.currentSessionOrNull()?.user?.id
+                                                    ?: com.nephclick.eyefield.utils.GlobalState.currentUser.value?.id ?: ""
+                                            }
                                             val mediaUrl = pulseMediaUrl
-                                            if (currentUserId.isBlank() || mediaUrl.isNullOrBlank()) {
-                                                println("Pulse requires a signed-in user and one uploaded media file")
+                                            if (uid.isBlank() || mediaUrl.isNullOrBlank()) {
+                                                pulseErrorMsg = "Please sign in and select a photo or video first."
                                                 return@launch
                                             }
 
+                                            val expiresIso = com.nephclick.eyefield.utils.formatEpochToIsoTimestamp(
+                                                com.nephclick.eyefield.utils.getCurrentTimeMillis() + 86_400_000L
+                                            )
+                                            val mediaType = if (mediaUrl.endsWith(".mp4", ignoreCase = true)) "video" else "image"
+
                                             Supabase.createPulse(
                                                 Pulse(
-                                                    userId = currentUserId,
+                                                    userId = uid,
                                                     mediaUrl = mediaUrl,
-                                                    mediaType = "image",
+                                                    mediaType = mediaType,
                                                     linkUrl = pulseLinkUrl.ifBlank { null },
                                                     caption = null,
-                                                    expiresAt = (com.nephclick.eyefield.utils.getCurrentTimeMillis() + 86400000L).toString()
+                                                    expiresAt = expiresIso
                                                 )
                                             )
 
@@ -608,22 +784,24 @@ class EchoesScreen : Screen {
                                             pulseLinkUrl = ""
                                             showAddPulseDialog = false
                                             try {
-                                                if (currentUserProfile != null) {
-                                                    pulses = Supabase.fetchPulses()
-                                                    notifications = Supabase.fetchNotifications(currentUserProfile!!.id)
+                                                pulses = Supabase.fetchPulses()
+                                                if (uid.isNotBlank()) {
+                                                    notifications = Supabase.fetchNotifications(uid)
                                                 }
                                             } catch (e: Exception) {
-                                                println("Error fetching pulses or notifications: ${e.message}")
+                                                println("Error refreshing pulses: ${e.message}")
                                             }
-                                        } catch(e: Exception) {}
+                                        } catch (e: Exception) {
+                                            pulseErrorMsg = "Failed to share pulse: ${e.message}"
+                                        }
                                     }
                                 },
                                 modifier = Modifier.fillMaxWidth().height(50.dp),
                                 shape = RoundedCornerShape(24.dp),
                                 enabled = !isUploadingPulse && pulseMediaUrl != null,
-                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondary)
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
                             ) {
-                                Text(stringResource(Res.string.share_pulse), color = Color.White)
+                                Text(stringResource(Res.string.share_pulse), color = Color.White, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -631,74 +809,278 @@ class EchoesScreen : Screen {
             }
 
             if (showTrimmerDialog && videoToTrim != null) {
-                Dialog(onDismissRequest = { showTrimmerDialog = false; videoToTrim = null }) {
-                    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface) {
-                        Column(modifier = Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(stringResource(Res.string.trim_video), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                            Spacer(modifier = Modifier.height(16.dp))
-                            Box(modifier = Modifier.fillMaxWidth().height(200.dp).background(Color.Black), contentAlignment = Alignment.Center) {
-                                Text(stringResource(Res.string.video_preview), color = Color.White)
-                            }
-                            Spacer(modifier = Modifier.height(16.dp))
-                            var sliderPosition by remember { mutableStateOf(0f..100f) }
-                            RangeSlider(
-                                value = sliderPosition,
-                                onValueChange = { sliderPosition = it },
-                                valueRange = 0f..100f,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            Spacer(modifier = Modifier.height(16.dp))
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                TextButton(onClick = { showTrimmerDialog = false; videoToTrim = null }) { Text(stringResource(Res.string.cancel)) }
-                                Button(
-                                    onClick = {
-                                        showTrimmerDialog = false
-                                        // Offload video upload to IO
-                                        scope.launch {
-                                            try {
-                                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { isUploadingPost = true }
-                                                val url = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                                                    R2Uploader.uploadMedia(videoToTrim!!, "post", "video/mp4", "mp4")
-                                                }
-                                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                                                    if (postMediaUrls.size < 3) postMediaUrls.add(url)
-                                                }
-                                            } catch (e: Exception) {
-                                                println("Upload failed: ${e.message}")
-                                            } finally {
-                                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                                                    isUploadingPost = false
-                                                    videoToTrim = null
-                                                }
-                                            }
+                com.nephclick.eyefield.ui.components.ProVideoEditorDialog(
+                    videoBytes = videoToTrim!!,
+                    onDismiss = {
+                        showTrimmerDialog = false
+                        videoToTrim = null
+                        videoToTrimIsPulse = false
+                    },
+                    onApply = { editedBytes ->
+                        val forPulse = videoToTrimIsPulse
+                        showTrimmerDialog = false
+                        videoToTrim = null
+                        videoToTrimIsPulse = false
+                        scope.launch {
+                            try {
+                                if (forPulse) {
+                                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { isUploadingPulse = true; pulseUploadProgress = 0f }
+                                    val url = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                                        R2Uploader.uploadMedia(editedBytes, "pulse", "video/mp4", "mp4") { sent, total ->
+                                            val pct = if (total > 0) sent.toFloat() / total.toFloat() else 0f
+                                            kotlinx.coroutines.runBlocking { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { pulseUploadProgress = pct } }
                                         }
-                                    },
-                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondary)
-                                ) { Text(stringResource(Res.string.trim_and_upload), color = Color.White) }
+                                    }
+                                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { pulseMediaUrl = url; pulseUploadProgress = 1f }
+                                } else {
+                                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { isUploadingPost = true }
+                                    val url = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                                        R2Uploader.uploadMedia(editedBytes, "post", "video/mp4", "mp4")
+                                    }
+                                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                        if (postMediaUrls.size < 3) postMediaUrls.add(url)
+                                    }
+                                }
+                            } catch (e: Exception) {
+                                println("Video upload failed: ${e.message}")
+                            } finally {
+                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                    if (forPulse) isUploadingPulse = false else isUploadingPost = false
+                                }
+                            }
+                        }
+                    }
+                )
+            }
+
+            if (showNotifications) {
+                ModalBottomSheet(
+                    onDismissRequest = { showNotifications = false },
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(bottom = 24.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = stringResource(Res.string.notifications),
+                                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                if (notifications.isNotEmpty()) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.15f)
+                                    ) {
+                                        Text(
+                                            text = "${notifications.size}",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = MaterialTheme.colorScheme.secondary,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            if (notifications.isNotEmpty()) {
+                                TextButton(onClick = { notifications = emptyList() }) {
+                                    Text("Clear all", color = MaterialTheme.colorScheme.secondary, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
+
+                        if (notifications.isEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 48.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Image(
+                                        painter = painterResource(Res.drawable.bell),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(44.dp).alpha(0.35f),
+                                        colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.onSurface)
+                                    )
+                                    Spacer(Modifier.height(12.dp))
+                                    Text(
+                                        text = stringResource(Res.string.no_new_notifications),
+                                        color = Color.Gray,
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                }
+                            }
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 420.dp)
+                            ) {
+                                items(notifications) { notification ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { showNotifications = false }
+                                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.surfaceVariant),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Image(
+                                                painter = painterResource(Res.drawable.bell),
+                                                contentDescription = null,
+                                                modifier = Modifier.size(20.dp),
+                                                colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.secondary)
+                                            )
+                                        }
+                                        Spacer(Modifier.width(14.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = notification.title,
+                                                fontWeight = FontWeight.Bold,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Spacer(Modifier.height(2.dp))
+                                            Text(
+                                                text = notification.message,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    HorizontalDivider(
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                                        thickness = 0.5.dp,
+                                        modifier = Modifier.padding(horizontal = 20.dp)
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
 
-            if (showPulseImageSourceDialog) {
-                AlertDialog(
-                    onDismissRequest = { showPulseImageSourceDialog = false },
-                    title = { Text(stringResource(Res.string.select_pulse_media_source)) },
-                    text = { Text(stringResource(Res.string.where_to_pick_pulse_media)) },
-                    confirmButton = {
-                        TextButton(onClick = {
-                            showPulseImageSourceDialog = false
-                            pulseCameraLauncher()
-                        }) { Text(stringResource(Res.string.camera)) }
+            if (showFilterDropdown) {
+                IosSlidingPicker(
+                    title = "Filter Echoes",
+                    items = listOf("All", "Most liked", "Trending", "Places", "Video", "Image only"),
+                    selectedItem = selectedFilter,
+                    onItemSelected = {
+                        selectedFilter = it
+                        showFilterDropdown = false
                     },
-                    dismissButton = {
-                        TextButton(onClick = {
-                            showPulseImageSourceDialog = false
-                            pulseGalleryLauncher()
-                        }) { Text(stringResource(Res.string.gallery)) }
-                    }
+                    onDismissRequest = { showFilterDropdown = false }
                 )
+            }
+
+            if (showPulseImageSourceDialog) {
+                ModalBottomSheet(
+                    onDismissRequest = { showPulseImageSourceDialog = false },
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                    dragHandle = { BottomSheetDefaults.DragHandle() }
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 24.dp, vertical = 12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = stringResource(Res.string.select_pulse_media_source),
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = stringResource(Res.string.where_to_pick_pulse_media),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(20.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.clickable {
+                                    showPulseImageSourceDialog = false
+                                    pulseCameraLauncher()
+                                }
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                    modifier = Modifier.size(60.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = com.nephclick.eyefield.ui.components.AppIcons.Camera,
+                                            contentDescription = stringResource(Res.string.camera),
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(28.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    stringResource(Res.string.camera),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                                )
+                            }
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.clickable {
+                                    showPulseImageSourceDialog = false
+                                    pulseGalleryLauncher()
+                                }
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f),
+                                    modifier = Modifier.size(60.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Image(
+                                            painterResource(Res.drawable.image_icon),
+                                            contentDescription = stringResource(Res.string.gallery),
+                                            modifier = Modifier.size(28.dp),
+                                            colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.secondary)
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    stringResource(Res.string.gallery),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(24.dp))
+                    }
+                }
             }
 
             // Pulse Viewer
@@ -712,6 +1094,35 @@ class EchoesScreen : Screen {
                     val currentPulse = selectedPulses[selectedPulseIndex]
                     val uriHandler = LocalUriHandler.current
                     val progressAnim = remember(selectedPulseIndex) { Animatable(0f) }
+
+                    // Pause the story timer while the delete confirmation is open
+                    LaunchedEffect(pulseToDelete) { isPaused = pulseToDelete != null }
+                    val pulseDeleteFailedStr = stringResource(Res.string.delete_failed)
+                    pulseToDelete?.let { target ->
+                        com.nephclick.eyefield.ui.components.ConfirmDeleteDialog(
+                            title = stringResource(Res.string.delete_pulse),
+                            message = stringResource(Res.string.delete_pulse_confirm),
+                            isWorking = isDeletingPulse,
+                            errorMessage = pulseDeleteError,
+                            onConfirm = {
+                                isDeletingPulse = true
+                                pulseDeleteError = null
+                                scope.launch {
+                                    val ok = Supabase.deletePulse(target.id)
+                                    isDeletingPulse = false
+                                    if (ok) {
+                                        pulseToDelete = null
+                                        showPulseViewer = false
+                                        pulses = pulses.filter { it.id != target.id }
+                                        try { pulses = Supabase.fetchPulses() } catch (_: Exception) {}
+                                    } else {
+                                        pulseDeleteError = pulseDeleteFailedStr
+                                    }
+                                }
+                            },
+                            onDismiss = { pulseToDelete = null; pulseDeleteError = null }
+                        )
+                    }
 
                     LaunchedEffect(selectedPulseIndex, isPaused) {
                         if (!isPaused) {
@@ -771,18 +1182,47 @@ class EchoesScreen : Screen {
                         var pulseProfile by remember(currentPulse.userId) { mutableStateOf<Profile?>(null) }
                         LaunchedEffect(currentPulse.userId) { pulseProfile = Supabase.fetchProfile(currentPulse.userId) }
                         
-                        Row(modifier = Modifier.fillMaxWidth().padding(top = 32.dp, start = 16.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .statusBarsPadding()
+                                .padding(top = 24.dp, start = 16.dp, end = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Row(modifier = Modifier.weight(1f).clickable {
                                 showPulseViewer = false
                                 navigator?.push(ProfileScreen(currentPulse.userId))
                             }, verticalAlignment = Alignment.CenterVertically) {
-                                if (pulseProfile?.avatarUrl != null) {
-                                    AsyncImage(model = pulseProfile!!.avatarUrl, contentDescription = null, modifier = Modifier.size(32.dp).clip(CircleShape), contentScale = ContentScale.Crop)
-                                } else {
-                                    Box(modifier = Modifier.size(32.dp).clip(CircleShape).background(Color.Gray))
-                                }
+                                UserAvatar(avatarUrl = pulseProfile?.avatarUrl, name = pulseProfile?.displayName() ?: pulseProfile?.username, size = 32.dp)
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text("@${pulseProfile?.username ?: pulseProfile?.fullName?.replace(" ", "")?.lowercase() ?: "user"}", color = Color.White, style = MaterialTheme.typography.labelMedium)
+                            }
+                            val canDeletePulse = com.nephclick.eyefield.utils.rememberCanModerate(currentPulse.userId)
+                            if (canDeletePulse) {
+                                Surface(
+                                    color = Color(0xFFEF4444).copy(alpha = 0.9f),
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier
+                                        .padding(end = 8.dp)
+                                        .clickable {
+                                            pulseDeleteError = null
+                                            pulseToDelete = currentPulse
+                                        }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = com.nephclick.eyefield.ui.components.AppIcons.Trash,
+                                            contentDescription = stringResource(Res.string.delete_pulse),
+                                            tint = Color.White,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(stringResource(Res.string.delete), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
                             }
                             IconButton(onClick = { showPulseViewer = false }) {
                                 Text("X", color = Color.White, fontWeight = FontWeight.Bold)
@@ -824,7 +1264,7 @@ class EchoesScreen : Screen {
                                 OutlinedTextField(
                                     value = pulseMessage,
                                     onValueChange = { pulseMessage = it },
-                                    placeholder = { Text("Send message", color = if (isDark) Color.Gray else Color.White) },
+                                    placeholder = { Text(stringResource(Res.string.message_dots), color = if (isDark) Color.Gray else Color.White.copy(alpha = 0.8f)) },
                                     modifier = Modifier.weight(1f).height(50.dp).onFocusChanged { focusState ->
                                         isPaused = focusState.isFocused
                                     },
@@ -937,12 +1377,42 @@ class EchoesScreen : Screen {
                                         contentAlignment = Alignment.Center
                                     ) {
                                         if (i < postMediaUrls.size) {
-                                            AsyncImage(
-                                                model = postMediaUrls[i],
-                                                contentDescription = "Uploaded post media",
-                                                modifier = Modifier.fillMaxSize(),
-                                                contentScale = ContentScale.Crop
-                                            )
+                                            val slotUrl = postMediaUrls[i]
+                                            if (isVideoUrl(slotUrl)) {
+                                                // Videos can't be drawn by the image loader — play a muted looping preview
+                                                com.nephclick.eyefield.utils.VideoClipPreview(
+                                                    path = slotUrl,
+                                                    clipStartMs = 0L,
+                                                    clipEndMs = 0L,
+                                                    muted = true,
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
+                                            } else {
+                                                AsyncImage(
+                                                    model = slotUrl,
+                                                    contentDescription = "Uploaded post media",
+                                                    modifier = Modifier.fillMaxSize(),
+                                                    contentScale = ContentScale.Crop
+                                                )
+                                            }
+                                            // Remove this media from the draft
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(4.dp)
+                                                    .size(20.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color.Black.copy(alpha = 0.6f))
+                                                    .clickable { if (!isUploadingPost) postMediaUrls.removeAt(i) },
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = com.nephclick.eyefield.ui.components.AppIcons.Close,
+                                                    contentDescription = stringResource(Res.string.cancel),
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(12.dp)
+                                                )
+                                            }
                                         } else if (i == postMediaUrls.size && isUploadingPost) {
                                             // show slot progress if registered
                                             val pct = postUploadProgresses.getOrNull(i) ?: 0f
@@ -1010,7 +1480,7 @@ class EchoesScreen : Screen {
                                             val newPost = Post(
                                                 userId = currentUserId,
                                                 content = postCaption.ifBlank { null },
-                                                mediaUrls = postMediaUrls.map { url -> MediaItem(url = url, type = "image", aspectRatio = 1f) },
+                                                mediaUrls = postMediaUrls.map { url -> MediaItem(url = url, type = if (isVideoUrl(url)) "video" else "image", aspectRatio = 1f) },
                                                 location = postLocation.ifBlank { null },
                                                 linkUrl = postLinkUrl.ifBlank { null },
                                                 hashtags = postHashtags.split(",").map { it.trim() }.filter { it.isNotBlank() }
@@ -1038,63 +1508,98 @@ class EchoesScreen : Screen {
             }
 
             if (showPostImageSourceDialog) {
-                androidx.compose.ui.window.Dialog(onDismissRequest = { showPostImageSourceDialog = false }) {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = if (isDark) Color.Black else Color.White
+                ModalBottomSheet(
+                    onDismissRequest = { showPostImageSourceDialog = false },
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                    dragHandle = { BottomSheetDefaults.DragHandle() }
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 24.dp, vertical = 12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Column(modifier = Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(stringResource(Res.string.select_media_source), color = if (isDark) Color.White else Color.Black, fontSize = 20.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-                            Spacer(modifier = Modifier.height(16.dp))
-                            Text(stringResource(Res.string.upload_video_or_image), color = if (isDark) Color.White.copy(alpha = 0.7f) else Color.Gray, fontSize = 14.sp)
-                            Spacer(modifier = Modifier.height(24.dp))
-                            Column(verticalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.fillMaxWidth()) {
-                                Row(horizontalArrangement = Arrangement.SpaceEvenly, modifier = Modifier.fillMaxWidth()) {
-                                    Button(
-                                        onClick = { showPostImageSourceDialog = false; postImageGalleryLauncher() },
-                                        colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent)
-                                    ) {
-                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                            androidx.compose.foundation.Image(org.jetbrains.compose.resources.painterResource(Res.drawable.image_icon), contentDescription = "Image Gallery", modifier = Modifier.size(48.dp), colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(if (isDark) Color.White else Color.Black))
-                                            Spacer(modifier = Modifier.height(8.dp))
-                                            Text(stringResource(Res.string.image_gallery), color = if (isDark) Color.White else Color.Black)
-                                        }
-                                    }
-                                    Button(
-                                        onClick = { showPostImageSourceDialog = false; postVideoGalleryLauncher() },
-                                        colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent)
-                                    ) {
-                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                            androidx.compose.foundation.Image(org.jetbrains.compose.resources.painterResource(Res.drawable.video_lesson), contentDescription = "Video Gallery", modifier = Modifier.size(48.dp), colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(if (isDark) Color.White else Color.Black))
-                                            Spacer(modifier = Modifier.height(8.dp))
-                                            Text(stringResource(Res.string.video_gallery), color = if (isDark) Color.White else Color.Black)
-                                        }
+                        Text(
+                            stringResource(Res.string.select_media_source),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            stringResource(Res.string.upload_video_or_image),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Spacer(modifier = Modifier.height(22.dp))
+                        Row(horizontalArrangement = Arrangement.SpaceEvenly, modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.clickable { showPostImageSourceDialog = false; postImageGalleryLauncher() }
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                    modifier = Modifier.size(56.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Image(painterResource(Res.drawable.image_icon), contentDescription = "Image Gallery", modifier = Modifier.size(26.dp), colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.primary))
                                     }
                                 }
-                                Row(horizontalArrangement = Arrangement.SpaceEvenly, modifier = Modifier.fillMaxWidth()) {
-                                    Button(
-                                        onClick = { showPostImageSourceDialog = false; postCameraLauncher() },
-                                        colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent)
-                                    ) {
-                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                            androidx.compose.foundation.Image(org.jetbrains.compose.resources.painterResource(Res.drawable.photo_camera), contentDescription = "Camera", modifier = Modifier.size(48.dp), colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(if (isDark) Color.White else Color.Black))
-                                            Spacer(modifier = Modifier.height(8.dp))
-                                            Text("Camera", color = if (isDark) Color.White else Color.Black)
-                                        }
-                                    }
-                                    Button(
-                                        onClick = { showPostImageSourceDialog = false; postVideoCameraLauncher() },
-                                        colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent)
-                                    ) {
-                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                            androidx.compose.foundation.Image(org.jetbrains.compose.resources.painterResource(Res.drawable.video_lesson), contentDescription = "Video Camera", modifier = Modifier.size(48.dp), colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(if (isDark) Color.White else Color.Black))
-                                            Spacer(modifier = Modifier.height(8.dp))
-                                            Text(stringResource(Res.string.video_camera), color = if (isDark) Color.White else Color.Black)
-                                        }
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(stringResource(Res.string.image_gallery), color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                            }
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.clickable { showPostImageSourceDialog = false; postVideoGalleryLauncher() }
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f),
+                                    modifier = Modifier.size(56.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Image(painterResource(Res.drawable.video_lesson), contentDescription = "Video Gallery", modifier = Modifier.size(26.dp), colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.secondary))
                                     }
                                 }
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(stringResource(Res.string.video_gallery), color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                            }
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.clickable { showPostImageSourceDialog = false; postCameraLauncher() }
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = Color(0xFF10B981).copy(alpha = 0.14f),
+                                    modifier = Modifier.size(56.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(imageVector = com.nephclick.eyefield.ui.components.AppIcons.Camera, contentDescription = "Camera", tint = Color(0xFF10B981), modifier = Modifier.size(26.dp))
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(stringResource(Res.string.camera), color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                            }
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.clickable { showPostImageSourceDialog = false; postVideoCameraLauncher() }
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = Color(0xFFF59E0B).copy(alpha = 0.14f),
+                                    modifier = Modifier.size(56.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Image(painterResource(Res.drawable.video_lesson), contentDescription = "Video Camera", modifier = Modifier.size(26.dp), colorFilter = ColorFilter.tint(Color(0xFFF59E0B)))
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(stringResource(Res.string.video_camera), color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
                             }
                         }
+                        Spacer(modifier = Modifier.height(24.dp))
                     }
                 }
             }
@@ -1138,6 +1643,37 @@ class EchoesScreen : Screen {
         var localEmojisCount by remember { mutableStateOf(post.emojisCount) }
         val checkOutEchoStr = stringResource(Res.string.check_out_echo)
         val scope = rememberCoroutineScope()
+        // Owner OR admin can delete. Uses the shared AdminAccess check, which falls back to the
+        // cached profile when the auth session hasn't been restored yet.
+        val canDeleteThisPost = com.nephclick.eyefield.utils.rememberCanModerate(post.userId)
+        var showDeleteConfirm by remember { mutableStateOf(false) }
+        var isDeletingPost by remember { mutableStateOf(false) }
+        var deleteError by remember { mutableStateOf<String?>(null) }
+        val deleteFailedStr = stringResource(Res.string.delete_failed)
+        if (showDeleteConfirm) {
+            com.nephclick.eyefield.ui.components.ConfirmDeleteDialog(
+                title = stringResource(Res.string.delete_post),
+                message = stringResource(Res.string.delete_post_confirm),
+                isWorking = isDeletingPost,
+                errorMessage = deleteError,
+                onConfirm = {
+                    isDeletingPost = true
+                    deleteError = null
+                    scope.launch {
+                        val ok = Supabase.deletePost(post.id)
+                        isDeletingPost = false
+                        if (ok) {
+                            showDeleteConfirm = false
+                            GlobalState.hiddenPostIds.value = GlobalState.hiddenPostIds.value + post.id
+                            onRefresh()
+                        } else {
+                            deleteError = deleteFailedStr
+                        }
+                    }
+                },
+                onDismiss = { showDeleteConfirm = false; deleteError = null }
+            )
+        }
 
         LaunchedEffect(post.userId) {
             try {
@@ -1161,9 +1697,13 @@ class EchoesScreen : Screen {
             }
         }
 
+        val isDark = GlobalState.isDarkMode.value ?: androidx.compose.foundation.isSystemInDarkTheme()
+
         Surface(
             color = MaterialTheme.colorScheme.surface,
             shape = RoundedCornerShape(24.dp),
+            shadowElevation = if (isDark) 0.dp else 1.5.dp,
+            border = BorderStroke(if (isDark) 1.dp else 0.5.dp, MaterialTheme.colorScheme.outlineVariant),
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).clickable { showFullscreenViewer = true }
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
@@ -1173,25 +1713,21 @@ class EchoesScreen : Screen {
                         modifier = Modifier.weight(1f).clickable { navigator?.push(ProfileScreen(post.userId)) },
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (postProfile?.avatarUrl != null) {
-                            AsyncImage(
-                                model = postProfile!!.avatarUrl,
-                                contentDescription = "Avatar",
-                                modifier = Modifier.size(40.dp).clip(CircleShape),
-                                contentScale = ContentScale.Crop
-                            )
-                        } else {
-                            Box(modifier = Modifier.size(40.dp).clip(CircleShape).background(Color.Gray))
-                        }
+                        UserAvatar(avatarUrl = postProfile?.avatarUrl, name = postProfile?.displayName(), size = 40.dp)
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(postProfile?.displayName() ?: "Loading...", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.onSurface)
-                            Text("@${postProfile?.username ?: postProfile?.displayName()?.replace(" ", "")?.lowercase() ?: "..."} · ${post.createdAt?.take(10) ?: ""}", style = MaterialTheme.typography.labelSmall, color = Color.Gray)
+                            Text("@${postProfile?.username ?: postProfile?.displayName()?.replace(" ", "")?.lowercase() ?: "..."} · ${com.nephclick.eyefield.utils.formatIsoToLocalDisplay(post.createdAt, relative = true)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                     Box {
                         IconButton(onClick = { showMenu = true }) {
-                            Text("•••", color = Color.Gray)
+                            Icon(
+                                imageVector = com.nephclick.eyefield.ui.components.AppIcons.MoreVertical,
+                                contentDescription = stringResource(Res.string.more_options),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                         DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
                             DropdownMenuItem(text = { Text(if (isSaved) stringResource(Res.string.saved) else stringResource(Res.string.save)) }, onClick = {
@@ -1207,6 +1743,24 @@ class EchoesScreen : Screen {
                                 showMenu = false
                                 if (currentUserId.isNotBlank()) showReportDialog = true else navigator?.push(LoginScreen())
                             })
+                            if (canDeleteThisPost) {
+                                DropdownMenuItem(
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = com.nephclick.eyefield.ui.components.AppIcons.Trash,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    text = { Text(stringResource(Res.string.delete_post), color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold) },
+                                    onClick = {
+                                        showMenu = false
+                                        deleteError = null
+                                        showDeleteConfirm = true
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -1278,8 +1832,8 @@ class EchoesScreen : Screen {
                                 if (currentUserId.isNotBlank()) showEmojiPicker = true else navigator?.push(LoginScreen())
                             })
                             DropdownMenu(expanded = showEmojiPicker, onDismissRequest = { showEmojiPicker = false }) {
-                                Row(modifier = Modifier.padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    listOf("❤️", "😂", "👍", "🔥", "😮").forEach { emoji ->
+                                Row(modifier = Modifier.horizontalScroll(rememberScrollState()).padding(10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    listOf("❤️", "🔥", "👏", "😂", "😍", "😮", "🙌", "💯", "🎉", "👍", "✨", "🚀", "🤔", "😢", "🙏", "💎").forEach { emoji ->
                                         Text(
                                             text = emoji,
                                             fontSize = 20.sp,
@@ -1333,11 +1887,7 @@ class EchoesScreen : Screen {
                                     } catch(e: Exception) {}
                                 }
                                 Row(modifier = Modifier.fillMaxWidth()) {
-                                    if (userProfile?.avatarUrl != null) {
-                                        AsyncImage(model = userProfile!!.avatarUrl, contentDescription = null, modifier = Modifier.size(32.dp).clip(CircleShape), contentScale = ContentScale.Crop)
-                                    } else {
-                                        Box(modifier = Modifier.size(32.dp).clip(CircleShape).background(Color.Gray))
-                                    }
+                                    UserAvatar(avatarUrl = userProfile?.avatarUrl, name = userProfile?.displayName() ?: userProfile?.username, size = 32.dp)
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Column {
                                         Text("@${userProfile?.username ?: "..."}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
@@ -1441,26 +1991,30 @@ class EchoesScreen : Screen {
             }
         }
 
-        // Fullscreen Viewer
+        // Fullscreen Reels/TikTok-style Vertical Pager (mixes both photos and videos seamlessly)
         if (showFullscreenViewer) {
             Dialog(
                 onDismissRequest = { showFullscreenViewer = false },
                 properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
             ) {
-                val listState = androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = allPosts.indexOfFirst { it.id == post.id }.coerceAtLeast(0))
-                androidx.compose.foundation.lazy.LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize().background(Color.Black)
-                ) {
-                    items(allPosts, key = { it.id }) { p ->
-                        Box(modifier = Modifier.fillParentMaxSize()) {
-                            FullscreenPostContent(
-                                post = p,
-                                currentUserId = currentUserId,
-                                onRefresh = onRefresh,
-                                onClose = { showFullscreenViewer = false }
-                            )
-                        }
+                val startIndex = allPosts.indexOfFirst { it.id == post.id }.coerceAtLeast(0)
+                val pagerState = androidx.compose.foundation.pager.rememberPagerState(
+                    initialPage = startIndex,
+                    pageCount = { allPosts.size }
+                )
+                androidx.compose.foundation.pager.VerticalPager(
+                    state = pagerState,
+                    modifier = Modifier.fillMaxSize().background(Color.Black),
+                    beyondViewportPageCount = 1
+                ) { page ->
+                    val p = allPosts[page]
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        FullscreenPostContent(
+                            post = p,
+                            currentUserId = currentUserId,
+                            onRefresh = onRefresh,
+                            onClose = { showFullscreenViewer = false }
+                        )
                     }
                 }
             }
@@ -1492,41 +2046,97 @@ class EchoesScreen : Screen {
         }
 
         Box(modifier = Modifier.fillMaxSize()) {
-            // Main content
-            Box(modifier = Modifier.fillMaxSize().padding(bottom = 120.dp), contentAlignment = Alignment.Center) {
-                if (post.mediaUrls.isNotEmpty()) {
-                    LazyRow(modifier = Modifier.fillMaxSize()) {
-                        items(post.mediaUrls) { media ->
-                            val isVideo = media.url.endsWith(".mp4", ignoreCase = true) || media.type == "video"
-                            Box(modifier = Modifier.fillParentMaxSize()) {
-                                if (isVideo) {
-                                    com.nephclick.eyefield.utils.VideoPlayer(
-                                        url = media.url,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                } else {
-                                    AsyncImage(
-                                        model = media.url,
-                                        contentDescription = "Fullscreen media",
-                                        modifier = Modifier.fillMaxSize(),
-                                        contentScale = ContentScale.Fit
-                                    )
+            // Main content — clean fullscreen without description overlay, with HorizontalPager & Double-Tap Like
+            val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+            var showDoubleTapBurst by remember { mutableStateOf(false) }
+            LaunchedEffect(showDoubleTapBurst) {
+                if (showDoubleTapBurst) {
+                    kotlinx.coroutines.delay(750)
+                    showDoubleTapBurst = false
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(bottom = 110.dp)
+                    .pointerInput(post.id) {
+                        detectTapGestures(
+                            onDoubleTap = {
+                                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                showDoubleTapBurst = true
+                                if (currentUserId.isNotBlank()) {
+                                    scope.launch {
+                                        try {
+                                            Supabase.toggleApplause(post.id, currentUserId)
+                                            onRefresh()
+                                        } catch (_: Exception) {}
+                                    }
                                 }
+                            }
+                        )
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                if (post.mediaUrls.isNotEmpty()) {
+                    val mediaPagerState = androidx.compose.foundation.pager.rememberPagerState(pageCount = { post.mediaUrls.size })
+                    androidx.compose.foundation.pager.HorizontalPager(
+                        state = mediaPagerState,
+                        modifier = Modifier.fillMaxSize()
+                    ) { mIndex ->
+                        val media = post.mediaUrls[mIndex]
+                        val isVideo = media.url.endsWith(".mp4", ignoreCase = true) || media.type == "video"
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            if (isVideo) {
+                                com.nephclick.eyefield.utils.VideoPlayer(
+                                    url = media.url,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                AsyncImage(
+                                    model = media.url,
+                                    contentDescription = "Fullscreen media",
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentScale = ContentScale.Fit
+                                )
                             }
                         }
                     }
-                    if (!post.content.isNullOrBlank()) {
-                        Text(
-                            text = post.content!!,
-                            color = Color.White,
-                            fontSize = 16.sp,
+                    if (post.mediaUrls.size > 1) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color.Black.copy(alpha = 0.55f),
                             modifier = Modifier
-                                .align(Alignment.BottomStart)
-                                .padding(start = 16.dp, end = 16.dp, bottom = 100.dp)
-                        )
+                                .align(Alignment.TopEnd)
+                                .padding(top = 52.dp, end = 64.dp)
+                        ) {
+                            Text(
+                                text = "${mediaPagerState.currentPage + 1}/${post.mediaUrls.size}",
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
                     }
                 } else {
                     Text(post.content ?: "", color = Color.White, fontSize = 18.sp, modifier = Modifier.padding(24.dp))
+                }
+
+                if (showDoubleTapBurst) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.White.copy(alpha = 0.22f),
+                        modifier = Modifier.size(92.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = com.nephclick.eyefield.ui.components.AppIcons.Sparkles,
+                                contentDescription = null,
+                                modifier = Modifier.size(48.dp),
+                                tint = Color(0xFFF4EE8A)
+                            )
+                        }
+                    }
                 }
 
                 // Overlay user profile and name
@@ -1540,16 +2150,7 @@ class EchoesScreen : Screen {
                         },
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (postProfile?.avatarUrl != null) {
-                        AsyncImage(
-                            model = postProfile!!.avatarUrl, 
-                            contentDescription = "Profile", 
-                            modifier = Modifier.size(40.dp).clip(CircleShape),
-                            contentScale = ContentScale.Crop
-                        )
-                    } else {
-                        Box(modifier = Modifier.size(40.dp).clip(CircleShape).background(Color.Gray))
-                    }
+                    UserAvatar(avatarUrl = postProfile?.avatarUrl, name = postProfile?.displayName(), size = 40.dp)
                     Spacer(modifier = Modifier.width(12.dp))
                     Text(postProfile?.fullName ?: "Loading...", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White)
                 }
@@ -1568,8 +2169,8 @@ class EchoesScreen : Screen {
                         Image(painterResource(Res.drawable.happy), contentDescription = "Emoji", modifier = Modifier.size(24.dp))
                     }
                     DropdownMenu(expanded = showEmojiPicker, onDismissRequest = { showEmojiPicker = false }) {
-                        Row(modifier = Modifier.padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf("❤️", "😂", "👍", "🔥", "😮").forEach { emoji ->
+                        Row(modifier = Modifier.horizontalScroll(rememberScrollState()).padding(10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            listOf("❤️", "🔥", "👏", "😂", "😍", "😮", "🙌", "💯", "🎉", "👍", "✨", "🚀", "🤔", "😢", "🙏", "💎").forEach { emoji ->
                                 Text(
                                     text = emoji,
                                     fontSize = 20.sp,
@@ -1613,6 +2214,50 @@ class EchoesScreen : Screen {
                     }
                     Text("Share", color = Color.White, fontSize = 12.sp)
                 }
+                val canDeleteFs = com.nephclick.eyefield.utils.rememberCanModerate(post.userId)
+                var showFsDeleteConfirm by remember { mutableStateOf(false) }
+                var isFsDeleting by remember { mutableStateOf(false) }
+                var fsDeleteError by remember { mutableStateOf<String?>(null) }
+                val fsDeleteFailedStr = stringResource(Res.string.delete_failed)
+                if (showFsDeleteConfirm) {
+                    com.nephclick.eyefield.ui.components.ConfirmDeleteDialog(
+                        title = stringResource(Res.string.delete_post),
+                        message = stringResource(Res.string.delete_post_confirm),
+                        isWorking = isFsDeleting,
+                        errorMessage = fsDeleteError,
+                        onConfirm = {
+                            isFsDeleting = true
+                            fsDeleteError = null
+                            scope.launch {
+                                val ok = Supabase.deletePost(post.id)
+                                isFsDeleting = false
+                                if (ok) {
+                                    showFsDeleteConfirm = false
+                                    GlobalState.hiddenPostIds.value = GlobalState.hiddenPostIds.value + post.id
+                                    onClose()
+                                    onRefresh()
+                                } else fsDeleteError = fsDeleteFailedStr
+                            }
+                        },
+                        onDismiss = { showFsDeleteConfirm = false; fsDeleteError = null }
+                    )
+                }
+                if (canDeleteFs) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(modifier = Modifier.size(48.dp).clip(CircleShape).background(Color(0xFFEF4444)).clickable {
+                            fsDeleteError = null
+                            showFsDeleteConfirm = true
+                        }, contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = com.nephclick.eyefield.ui.components.AppIcons.Trash,
+                                contentDescription = stringResource(Res.string.delete_post),
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Text(stringResource(Res.string.delete), color = Color(0xFFFF8A80), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
             }
 
             // Close button
@@ -1647,11 +2292,7 @@ class EchoesScreen : Screen {
                                     } catch(e: Exception) {}
                                 }
                                 Row(modifier = Modifier.fillMaxWidth()) {
-                                    if (userProfile?.avatarUrl != null) {
-                                        AsyncImage(model = userProfile!!.avatarUrl, contentDescription = null, modifier = Modifier.size(32.dp).clip(CircleShape), contentScale = ContentScale.Crop)
-                                    } else {
-                                        Box(modifier = Modifier.size(32.dp).clip(CircleShape).background(Color.Gray))
-                                    }
+                                    UserAvatar(avatarUrl = userProfile?.avatarUrl, name = userProfile?.displayName() ?: userProfile?.username, size = 32.dp)
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Column {
                                         Text("@${userProfile?.username ?: "..."}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
@@ -1704,3 +2345,8 @@ class EchoesScreen : Screen {
 @Composable
 expect fun LocalPlatformContext(): Any?
 
+/** R2 public URLs keep the upload extension; also tolerate query strings. */
+internal fun isVideoUrl(url: String): Boolean {
+    val clean = url.substringBefore('?').lowercase()
+    return clean.endsWith(".mp4") || clean.endsWith(".mov") || clean.endsWith(".webm") || clean.endsWith(".m4v")
+}

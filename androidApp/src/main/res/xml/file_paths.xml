@@ -1,4 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
+    <cache-path name="cache_root" path="."/>
     <cache-path name="camera_images" path="camera_images/"/>
+    <cache-path name="camera_videos" path="camera_videos/"/>
+    <files-path name="files_root" path="."/>
+    <external-cache-path name="ext_cache_root" path="."/>
+    <external-files-path name="ext_files_root" path="."/>
 </paths>

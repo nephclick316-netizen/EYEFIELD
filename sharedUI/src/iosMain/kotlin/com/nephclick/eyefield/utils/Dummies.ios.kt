@@ -28,14 +28,39 @@ actual fun rememberVideoGalleryLauncher(onVideoPicked: (ByteArray?, String?) -> 
 actual fun rememberDocumentPickerLauncher(onDocumentPicked: (ByteArray?, String?, String?) -> Unit): () -> Unit = { {} }
 
 @Composable
+actual fun rememberAudioPickerLauncher(onAudioPicked: (ByteArray?, String?, String?) -> Unit): () -> Unit = { {} }
+
+@Composable
+actual fun rememberLocationPickerLauncher(onLocationPicked: (Double?, Double?, String?) -> Unit): () -> Unit = { {} }
+
+actual fun openLocationInMaps(context: Any?, lat: Double, lng: Double, label: String) {}
+
+@Composable
 actual fun rememberAudioPermissionLauncher(onGranted: () -> Unit, onDenied: () -> Unit): () -> Unit = { {} }
+
+@Composable
+actual fun rememberHasAudioPermission(): Boolean = true
 
 @Composable
 actual fun rememberOpenDocumentWithChooser(): (String, String) -> Unit = { _, _ -> }
 
+actual fun applyImageAdjustments(
+    bytes: ByteArray,
+    brightness: Float,
+    contrast: Float,
+    saturation: Float,
+    cropAspect: Float?,
+    warmth: Float,
+    hue: Float,
+    vignette: Float,
+    skinSmooth: Float,
+    presetId: String
+): ByteArray = bytes
+
 actual class AudioRecorder actual constructor() {
     actual fun startRecording() {}
     actual fun stopRecording(onResult: (ByteArray?) -> Unit) { onResult(null) }
+    actual fun getMaxAmplitude(): Int = 0
 }
 
 actual class AudioPlayer actual constructor() {
@@ -56,4 +81,17 @@ actual fun VideoPlayer(
     onClick: (() -> Unit)?
 ) {}
 
-actual suspend fun trimVideo(inputBytes: ByteArray, startTimeSeconds: Float, endTimeSeconds: Float): ByteArray? = null
+actual suspend fun trimVideo(inputBytes: ByteArray, startTimeSeconds: Float, endTimeSeconds: Float, removeAudio: Boolean): ByteArray? = null
+
+actual suspend fun writeTempVideoFile(bytes: ByteArray): String? = null
+
+actual fun localVideoDurationSeconds(path: String): Float? = null
+
+@Composable
+actual fun VideoClipPreview(
+    path: String,
+    clipStartMs: Long,
+    clipEndMs: Long,
+    muted: Boolean,
+    modifier: Modifier
+) {}

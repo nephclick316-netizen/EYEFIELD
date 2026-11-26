@@ -1,68 +1,147 @@
 package com.nephclick.eyefield.utils
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import java.io.ByteArrayOutputStream
 import java.io.File
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
 @Composable
 actual fun rememberGalleryLauncher(onImagePicked: (ByteArray?) -> Unit): () -> Unit {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
-            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            onImagePicked(bytes)
+            scope.launch(Dispatchers.IO) {
+                try {
+                    val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    withContext(Dispatchers.Main) {
+                        onImagePicked(bytes)
+                    }
+                } catch (e: Throwable) {
+                    android.util.Log.e("ImagePicker", "Failed to read gallery image", e)
+                    withContext(Dispatchers.Main) {
+                        onImagePicked(null)
+                    }
+                }
+            }
         } else {
             onImagePicked(null)
         }
     }
-    return remember { { launcher.launch("image/*") } }
+    return {
+        try {
+            launcher.launch("image/*")
+        } catch (e: Throwable) {
+            android.util.Log.e("ImagePicker", "Failed to launch gallery", e)
+        }
+    }
 }
 
 @Composable
 actual fun rememberMediaGalleryLauncher(onMediaPicked: (ByteArray?, String?) -> Unit): () -> Unit {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
-            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            val type = context.contentResolver.getType(uri) ?: ""
-            val ext = if (type.startsWith("video/")) "mp4" else "jpg"
-            onMediaPicked(bytes, ext)
+            scope.launch(Dispatchers.IO) {
+                try {
+                    val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    val type = context.contentResolver.getType(uri) ?: ""
+                    val ext = if (type.startsWith("video/")) "mp4" else "jpg"
+                    withContext(Dispatchers.Main) {
+                        onMediaPicked(bytes, ext)
+                    }
+                } catch (e: Throwable) {
+                    android.util.Log.e("ImagePicker", "Failed to read media", e)
+                    withContext(Dispatchers.Main) {
+                        onMediaPicked(null, null)
+                    }
+                }
+            }
         } else {
             onMediaPicked(null, null)
         }
     }
-    return remember { { launcher.launch("*/*") } }
+    return {
+        try {
+            launcher.launch("*/*")
+        } catch (e: Throwable) {
+            android.util.Log.e("ImagePicker", "Failed to launch media gallery", e)
+        }
+    }
 }
 
 @Composable
 actual fun rememberCameraLauncher(onImagePicked: (ByteArray?) -> Unit): () -> Unit {
     val context = LocalContext.current
-    var currentPhotoUri by remember { mutableStateOf<Uri?>(null) }
+    var currentPhotoUriString by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    val latestCallback by rememberUpdatedState(onImagePicked)
     
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
-        if (success && currentPhotoUri != null) {
-            val bytes = context.contentResolver.openInputStream(currentPhotoUri!!)?.use { it.readBytes() }
-            onImagePicked(bytes)
+    val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
+        val uriStr = currentPhotoUriString
+        if (success && uriStr != null) {
+            try {
+                val uri = Uri.parse(uriStr)
+                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                latestCallback(bytes)
+            } catch (e: Throwable) {
+                android.util.Log.e("CameraLauncher", "Failed to read camera photo", e)
+                latestCallback(null)
+            }
         } else {
-            onImagePicked(null)
+            latestCallback(null)
         }
     }
 
-    return remember {
-        {
+    val launchCamera = {
+        try {
             val imagesDir = File(context.cacheDir, "camera_images")
-            imagesDir.mkdirs()
+            if (!imagesDir.exists()) imagesDir.mkdirs()
             val tempFile = File.createTempFile("camera_", ".jpg", imagesDir)
-            val uri = FileProvider.getUriForFile(context, "com.nephclick.eyefield.fileprovider", tempFile)
-            currentPhotoUri = uri
-            launcher.launch(uri)
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", tempFile)
+            currentPhotoUriString = uri.toString()
+            cameraLauncher.launch(uri)
+        } catch (e: Throwable) {
+            android.util.Log.e("CameraLauncher", "Error launching camera", e)
+            Toast.makeText(context, "Cannot open camera: ${e.message}", Toast.LENGTH_SHORT).show()
+            latestCallback(null)
+        }
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { isGranted ->
+        if (isGranted) {
+            launchCamera()
+        } else {
+            Toast.makeText(context, "Camera permission is required to take photos", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    return {
+        try {
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                launchCamera()
+            } else {
+                permissionLauncher.launch(Manifest.permission.CAMERA)
+            }
+        } catch (e: Throwable) {
+            android.util.Log.e("CameraLauncher", "Camera launch failed", e)
+            latestCallback(null)
         }
     }
 }
@@ -125,23 +204,50 @@ actual fun rememberVideoCameraLauncher(onVideoPicked: (ByteArray?, String?) -> U
         }
     }
 
-    val launcher = rememberLauncherForActivityResult(contract) { success ->
+    val videoLauncher = rememberLauncherForActivityResult(contract) { success ->
         if (success && currentVideoUri != null) {
-            val bytes = context.contentResolver.openInputStream(currentVideoUri!!)?.use { it.readBytes() }
-            onVideoPicked(bytes, "mp4")
+            try {
+                val bytes = context.contentResolver.openInputStream(currentVideoUri!!)?.use { it.readBytes() }
+                onVideoPicked(bytes, "mp4")
+            } catch (e: Exception) {
+                android.util.Log.e("VideoCameraLauncher", "Failed to read video", e)
+                onVideoPicked(null, null)
+            }
         } else {
             onVideoPicked(null, null)
         }
     }
 
-    return remember {
-        {
+    val launchVideoCamera = {
+        try {
             val videosDir = File(context.cacheDir, "camera_videos")
-            videosDir.mkdirs()
+            if (!videosDir.exists()) videosDir.mkdirs()
             val tempFile = File.createTempFile("camera_", ".mp4", videosDir)
-            val uri = FileProvider.getUriForFile(context, "com.nephclick.eyefield.fileprovider", tempFile)
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", tempFile)
             currentVideoUri = uri
-            launcher.launch(uri)
+            videoLauncher.launch(uri)
+        } catch (e: Exception) {
+            android.util.Log.e("VideoCameraLauncher", "Error launching video camera", e)
+            Toast.makeText(context, "Cannot open video camera: ${e.message}", Toast.LENGTH_SHORT).show()
+            onVideoPicked(null, null)
+        }
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { isGranted ->
+        if (isGranted) {
+            launchVideoCamera()
+        } else {
+            Toast.makeText(context, "Camera permission is required to record video", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    return {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            launchVideoCamera()
+        } else {
+            permissionLauncher.launch(Manifest.permission.CAMERA)
         }
     }
 }
@@ -163,44 +269,381 @@ actual fun rememberDocumentPickerLauncher(onDocumentPicked: (ByteArray?, String?
     return remember { { launcher.launch("*/*") } }
 }
 
+@Composable
+actual fun rememberAudioPickerLauncher(onAudioPicked: (ByteArray?, String?, String?) -> Unit): () -> Unit {
+    val context = LocalContext.current
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            try {
+                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                val mime = context.contentResolver.getType(uri) ?: "audio/mpeg"
+                var displayName = "audio"
+                context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val idx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                        if (idx >= 0) displayName = cursor.getString(idx) ?: displayName
+                    }
+                }
+                val ext = when {
+                    displayName.endsWith(".m4a", true) || mime.contains("mp4") || mime.contains("m4a") -> "m4a"
+                    displayName.endsWith(".wav", true) || mime.contains("wav") -> "wav"
+                    displayName.endsWith(".ogg", true) || mime.contains("ogg") -> "ogg"
+                    else -> "mp3"
+                }
+                onAudioPicked(bytes, displayName, ext)
+            } catch (e: Exception) {
+                onAudioPicked(null, null, null)
+            }
+        } else {
+            onAudioPicked(null, null, null)
+        }
+    }
+    return remember { { launcher.launch("audio/*") } }
+}
+
+@Composable
+actual fun rememberLocationPickerLauncher(onLocationPicked: (Double?, Double?, String?) -> Unit): () -> Unit {
+    val context = LocalContext.current
+    fun fetchLastLocation() {
+        try {
+            val lm = context.getSystemService(android.content.Context.LOCATION_SERVICE) as? android.location.LocationManager
+            val providers = listOf(
+                android.location.LocationManager.GPS_PROVIDER,
+                android.location.LocationManager.NETWORK_PROVIDER,
+                android.location.LocationManager.PASSIVE_PROVIDER
+            )
+            var best: android.location.Location? = null
+            for (p in providers) {
+                try {
+                    val loc = lm?.getLastKnownLocation(p)
+                    if (loc != null && (best == null || loc.time > best.time)) {
+                        best = loc
+                    }
+                } catch (_: SecurityException) {}
+            }
+            if (best != null) {
+                val label = try {
+                    @Suppress("DEPRECATION")
+                    val addrs = android.location.Geocoder(context, java.util.Locale.getDefault()).getFromLocation(best.latitude, best.longitude, 1)
+                    val a = addrs?.firstOrNull()
+                    listOfNotNull(a?.thoroughfare, a?.locality, a?.countryName).joinToString(", ").ifBlank { "Shared Location" }
+                } catch (_: Exception) {
+                    "Shared Location"
+                }
+                onLocationPicked(best.latitude, best.longitude, label)
+            } else {
+                Toast.makeText(context, "Unable to get GPS location. Please enable Location services.", Toast.LENGTH_SHORT).show()
+                onLocationPicked(null, null, null)
+            }
+        } catch (e: Exception) {
+            Toast.makeText(context, "Location error: ${e.message}", Toast.LENGTH_SHORT).show()
+            onLocationPicked(null, null, null)
+        }
+    }
+
+    val permLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val granted = results[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+                results[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (granted) {
+            fetchLastLocation()
+        } else {
+            Toast.makeText(context, "Location permission is required to share your location", Toast.LENGTH_SHORT).show()
+            onLocationPicked(null, null, null)
+        }
+    }
+
+    return {
+        val hasFine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val hasCoarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (hasFine || hasCoarse) {
+            fetchLastLocation()
+        } else {
+            permLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+        }
+    }
+}
+
+actual fun openLocationInMaps(context: Any?, lat: Double, lng: Double, label: String) {
+    val ctx = context as? android.content.Context ?: return
+    try {
+        val encoded = android.net.Uri.encode(label)
+        val geoUri = android.net.Uri.parse("geo:$lat,$lng?q=$lat,$lng($encoded)")
+        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, geoUri).apply {
+            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        ctx.startActivity(intent)
+    } catch (_: Exception) {
+        try {
+            val webUri = android.net.Uri.parse("https://www.google.com/maps/search/?api=1&query=$lat,$lng")
+            val webIntent = android.content.Intent(android.content.Intent.ACTION_VIEW, webUri).apply {
+                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            ctx.startActivity(webIntent)
+        } catch (_: Exception) {}
+    }
+}
+
 actual class AudioRecorder actual constructor() {
     private var recorder: android.media.MediaRecorder? = null
     private var outputFile: File? = null
+    private var isStarted: Boolean = false
 
     actual fun startRecording() {
         try {
-            val cacheDir = File(System.getProperty("java.io.tmpdir"))
-            outputFile = File.createTempFile("audio_record_", ".mp3", cacheDir)
-            recorder = android.media.MediaRecorder().apply {
+            stopSilently()
+            val cacheDir = File(getAppCacheDir(), "voice_notes").apply { if (!exists()) mkdirs() }
+            outputFile = File(cacheDir, "voice_${System.currentTimeMillis()}.m4a")
+            val r = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                val appCtx = try {
+                    Class.forName("android.app.ActivityThread")
+                        .getMethod("currentApplication")
+                        .invoke(null) as? android.content.Context
+                } catch (_: Throwable) { null }
+                if (appCtx != null) android.media.MediaRecorder(appCtx) else @Suppress("DEPRECATION") android.media.MediaRecorder()
+            } else {
+                @Suppress("DEPRECATION")
+                android.media.MediaRecorder()
+            }
+            r.apply {
                 setAudioSource(android.media.MediaRecorder.AudioSource.MIC)
                 setOutputFormat(android.media.MediaRecorder.OutputFormat.MPEG_4)
                 setAudioEncoder(android.media.MediaRecorder.AudioEncoder.AAC)
+                setAudioEncodingBitRate(96000)
+                setAudioSamplingRate(44100)
                 setOutputFile(outputFile?.absolutePath)
                 prepare()
                 start()
             }
-        } catch (e: Exception) {
-            e.printStackTrace()
+            recorder = r
+            isStarted = true
+        } catch (e: Throwable) {
+            android.util.Log.e("AudioRecorder", "startRecording failed", e)
+            isStarted = false
+            stopSilently()
         }
     }
 
     actual fun stopRecording(onResult: (ByteArray?) -> Unit) {
+        val file = outputFile
         try {
-            recorder?.apply {
-                stop()
-                release()
+            if (isStarted) {
+                recorder?.stop()
             }
+        } catch (e: Throwable) {
+            android.util.Log.w("AudioRecorder", "stop() error (too short?): ${e.message}")
+        } finally {
+            try { recorder?.release() } catch (_: Throwable) {}
             recorder = null
-            if (outputFile != null && outputFile!!.exists()) {
-                onResult(outputFile!!.readBytes())
-                outputFile!!.delete()
+            isStarted = false
+        }
+        try {
+            if (file != null && file.exists() && file.length() > 256) {
+                val bytes = file.readBytes()
+                file.delete()
+                onResult(bytes)
             } else {
+                file?.delete()
                 onResult(null)
             }
-        } catch (e: Exception) {
-            e.printStackTrace()
+        } catch (e: Throwable) {
+            android.util.Log.e("AudioRecorder", "Failed reading recorded file", e)
             onResult(null)
         }
+    }
+
+    actual fun getMaxAmplitude(): Int {
+        return try {
+            if (isStarted) recorder?.maxAmplitude ?: 0 else 0
+        } catch (_: Throwable) {
+            0
+        }
+    }
+
+    private fun stopSilently() {
+        try { recorder?.reset() } catch (_: Throwable) {}
+        try { recorder?.release() } catch (_: Throwable) {}
+        recorder = null
+        isStarted = false
+    }
+}
+
+@Composable
+actual fun rememberHasAudioPermission(): Boolean {
+    val context = LocalContext.current
+    return remember(context) {
+        ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+    }
+}
+
+actual fun applyImageAdjustments(
+    bytes: ByteArray,
+    brightness: Float,
+    contrast: Float,
+    saturation: Float,
+    cropAspect: Float?,
+    warmth: Float,
+    hue: Float,
+    vignette: Float,
+    skinSmooth: Float,
+    presetId: String
+): ByteArray {
+    return try {
+        val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return bytes
+        val cropped = if (cropAspect != null && cropAspect > 0f) {
+            val w = decoded.width
+            val h = decoded.height
+            val currentAspect = w.toFloat() / h.toFloat()
+            val (cropW, cropH) = if (currentAspect > cropAspect) {
+                (h * cropAspect).toInt().coerceAtLeast(1) to h
+            } else {
+                w to (w / cropAspect).toInt().coerceAtLeast(1)
+            }
+            val startX = ((w - cropW) / 2).coerceAtLeast(0)
+            val startY = ((h - cropH) / 2).coerceAtLeast(0)
+            Bitmap.createBitmap(decoded, startX, startY, cropW.coerceAtMost(w - startX), cropH.coerceAtMost(h - startY))
+        } else {
+            decoded
+        }
+
+        val out = Bitmap.createBitmap(cropped.width, cropped.height, Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(out)
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+
+        // Preset color matrix multipliers
+        val presetMatrix = when (presetId) {
+            "bw_noir" -> android.graphics.ColorMatrix().apply {
+                setSaturation(0f)
+                postConcat(android.graphics.ColorMatrix(floatArrayOf(
+                    1.22f, 0f, 0f, 0f, -22f,
+                    0f, 1.22f, 0f, 0f, -22f,
+                    0f, 0f, 1.22f, 0f, -22f,
+                    0f, 0f, 0f, 1f, 0f
+                )))
+            }
+            "rose_pink" -> android.graphics.ColorMatrix(floatArrayOf(
+                1.12f, 0.06f, 0f, 0f, 14f,
+                0f, 0.96f, 0.04f, 0f, 4f,
+                0.08f, 0.02f, 1.06f, 0f, 12f,
+                0f, 0f, 0f, 1f, 0f
+            ))
+            "skin_smooth" -> android.graphics.ColorMatrix(floatArrayOf(
+                1.05f, 0.02f, 0f, 0f, 10f,
+                0f, 1.03f, 0f, 0f, 8f,
+                0f, 0f, 1.01f, 0f, 6f,
+                0f, 0f, 0f, 1f, 0f
+            ))
+            "golden_hour" -> android.graphics.ColorMatrix(floatArrayOf(
+                1.16f, 0.04f, 0f, 0f, 12f,
+                0f, 1.04f, 0f, 0f, 4f,
+                0f, 0f, 0.84f, 0f, -8f,
+                0f, 0f, 0f, 1f, 0f
+            ))
+            "cinematic" -> android.graphics.ColorMatrix(floatArrayOf(
+                1.08f, 0f, -0.04f, 0f, 4f,
+                0f, 1.02f, 0.02f, 0f, 0f,
+                -0.02f, 0.06f, 1.12f, 0f, 6f,
+                0f, 0f, 0f, 1f, 0f
+            ))
+            "vivid" -> android.graphics.ColorMatrix().apply { setSaturation(1.42f) }
+            "vintage" -> android.graphics.ColorMatrix(floatArrayOf(
+                0.95f, 0.14f, 0.05f, 0f, 16f,
+                0.04f, 0.92f, 0.04f, 0f, 12f,
+                0.02f, 0.06f, 0.78f, 0f, 14f,
+                0f, 0f, 0f, 1f, 0f
+            ))
+            "cool_ice" -> android.graphics.ColorMatrix(floatArrayOf(
+                0.90f, 0f, 0.04f, 0f, -4f,
+                0f, 1.02f, 0.04f, 0f, 4f,
+                0.04f, 0.06f, 1.16f, 0f, 12f,
+                0f, 0f, 0f, 1f, 0f
+            ))
+            else -> android.graphics.ColorMatrix()
+        }
+
+        val combined = android.graphics.ColorMatrix()
+        combined.postConcat(presetMatrix)
+
+        // Saturation
+        val satMatrix = android.graphics.ColorMatrix().apply { setSaturation(saturation) }
+        combined.postConcat(satMatrix)
+
+        // Warmth (shifts Red/Blue balance)
+        if (warmth != 0f) {
+            val w = warmth.coerceIn(-1f, 1f)
+            combined.postConcat(android.graphics.ColorMatrix(floatArrayOf(
+                1f + w * 0.18f, 0f, 0f, 0f, w * 14f,
+                0f, 1f + w * 0.04f, 0f, 0f, 0f,
+                0f, 0f, 1f - w * 0.18f, 0f, -w * 14f,
+                0f, 0f, 0f, 1f, 0f
+            )))
+        }
+
+        // Hue rotation (degrees -180..180)
+        if (hue != 0f) {
+            val rad = Math.toRadians(hue.toDouble())
+            val cosVal = Math.cos(rad).toFloat()
+            val sinVal = Math.sin(rad).toFloat()
+            val lumR = 0.213f; val lumG = 0.715f; val lumB = 0.072f
+            combined.postConcat(android.graphics.ColorMatrix(floatArrayOf(
+                lumR + cosVal * (1 - lumR) + sinVal * (-lumR), lumG + cosVal * (-lumG) + sinVal * (-lumG), lumB + cosVal * (-lumB) + sinVal * (1 - lumB), 0f, 0f,
+                lumR + cosVal * (-lumR) + sinVal * (0.143f), lumG + cosVal * (1 - lumG) + sinVal * (0.140f), lumB + cosVal * (-lumB) + sinVal * (-0.283f), 0f, 0f,
+                lumR + cosVal * (-lumR) + sinVal * (-(1 - lumR)), lumG + cosVal * (-lumG) + sinVal * (lumG), lumB + cosVal * (1 - lumB) + sinVal * (lumB), 0f, 0f,
+                0f, 0f, 0f, 1f, 0f
+            )))
+        }
+
+        // Brightness & Contrast
+        val translate = (-.5f * contrast + .5f) * 255f + (brightness * 255f)
+        combined.postConcat(android.graphics.ColorMatrix(floatArrayOf(
+            contrast, 0f, 0f, 0f, translate,
+            0f, contrast, 0f, 0f, translate,
+            0f, 0f, contrast, 0f, translate,
+            0f, 0f, 0f, 1f, 0f
+        )))
+
+        paint.colorFilter = android.graphics.ColorMatrixColorFilter(combined)
+        canvas.drawBitmap(cropped, 0f, 0f, paint)
+
+        // Skin Smooth / Beauty Soft-Glow overlay (downscale + upscale soft light blend)
+        val effectiveSmooth = if (presetId == "skin_smooth") maxOf(skinSmooth, 0.45f) else skinSmooth
+        if (effectiveSmooth > 0.02f) {
+            val scale = (1f / (4f + effectiveSmooth * 6f)).coerceIn(0.08f, 0.25f)
+            val smallW = (out.width * scale).toInt().coerceAtLeast(8)
+            val smallH = (out.height * scale).toInt().coerceAtLeast(8)
+            val blurredSmall = Bitmap.createScaledBitmap(out, smallW, smallH, true)
+            val blurredFull = Bitmap.createScaledBitmap(blurredSmall, out.width, out.height, true)
+            val glowPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                alpha = (effectiveSmooth.coerceIn(0f, 1f) * 105).toInt()
+            }
+            canvas.drawBitmap(blurredFull, 0f, 0f, glowPaint)
+            blurredSmall.recycle()
+            blurredFull.recycle()
+        }
+
+        // Vignette radial darkening
+        if (vignette > 0.02f) {
+            val cx = out.width / 2f
+            val cy = out.height / 2f
+            val radius = Math.hypot(cx.toDouble(), cy.toDouble()).toFloat().coerceAtLeast(1f)
+            val vigPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                shader = android.graphics.RadialGradient(
+                    cx, cy, radius,
+                    intArrayOf(android.graphics.Color.TRANSPARENT, android.graphics.Color.argb((vignette.coerceIn(0f, 1f) * 200).toInt(), 0, 0, 0)),
+                    floatArrayOf(0.55f, 1.0f),
+                    android.graphics.Shader.TileMode.CLAMP
+                )
+            }
+            canvas.drawRect(0f, 0f, out.width.toFloat(), out.height.toFloat(), vigPaint)
+        }
+
+        val stream = ByteArrayOutputStream()
+        out.compress(Bitmap.CompressFormat.JPEG, 88, stream)
+        stream.toByteArray()
+    } catch (e: Throwable) {
+        android.util.Log.e("ImageAdjustments", "Failed adjusting image", e)
+        bytes
     }
 }
 
@@ -263,7 +706,7 @@ actual class AudioPlayer actual constructor() {
                         .setUsage(usage)
                         .build()
                 )
-                if (url.startsWith("http://") || url.startsWith("https://")) {
+                if (url.startsWith("http://") || url.startsWith("https://") || url.startsWith("/")) {
                     setDataSource(url)
                 } else {
                     val context = try {
