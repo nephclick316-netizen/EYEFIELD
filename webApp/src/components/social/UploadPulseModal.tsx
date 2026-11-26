@@ -58,8 +58,9 @@ const UploadPulseModal: React.FC<{ trigger?: React.ReactNode }> = ({ trigger }) 
           user_id: user.id,
           media_type: file.type,
           media_url: uploadedUrl,
-          caption: caption,
-          link_url: linkUrl
+          caption: caption || null,
+          link_url: linkUrl || null,
+          expires_at: new Date(Date.now() + 86_400_000).toISOString()
         });
 
       if (error) throw error;

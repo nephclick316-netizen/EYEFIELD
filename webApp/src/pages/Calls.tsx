@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useMemo } from "react";
 import MainLayout from "@/components/layout/MainLayout";
 import { motion, AnimatePresence } from "framer-motion";
-import { Phone, Video, Search, Plus, ArrowUpRight, ArrowDownLeft, Loader2, Trash2, RefreshCw } from "lucide-react";
+import { Phone, Video, Search, Plus, ArrowUpRight, ArrowDownLeft, Loader2, Trash2, RefreshCw, Shield } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
@@ -31,6 +31,29 @@ const Calls = () => {
   const [callLogs, setCallLogs] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [isCallPrivacy, setIsCallPrivacy] = useState<boolean>(
+    () => localStorage.getItem("eyefield_call_privacy") !== "false"
+  );
+  const [showClearConfirm, setShowClearConfirm] = useState(false);
+  const [clearedAt, setClearedAt] = useState<number>(
+    () => Number(localStorage.getItem(`eyefield_calls_cleared_${user?.id || "anon"}`) || "0")
+  );
+
+  const toggleCallPrivacy = () => {
+    const next = !isCallPrivacy;
+    setIsCallPrivacy(next);
+    localStorage.setItem("eyefield_call_privacy", next ? "true" : "false");
+    toast.success(next ? "Call Privacy Mode ON (logs auto-expire after 60s)" : "Call Privacy Mode OFF");
+  };
+
+  const handleClearAllLogs = async () => {
+    const now = Date.now();
+    setClearedAt(now);
+    localStorage.setItem(`eyefield_calls_cleared_${user?.id || "anon"}`, String(now));
+    setCallLogs([]);
+    setShowClearConfirm(false);
+    toast.success("Call logs cleared");
+  };
 
   const fetchCallLogs = async (silent = false) => {
     if (!user?.id) return;
@@ -213,21 +236,43 @@ const Calls = () => {
               </div>
             )}
           </div>
-          <div className="flex items-center gap-3">
-            <div className="flex items-center gap-2 bg-white dark:bg-secondary/50 px-3 py-1.5 rounded-2xl border border-gray-100 dark:border-white/5 shadow-sm">
+          <div className="flex items-center gap-2 sm:gap-3">
+            <button
+              onClick={toggleCallPrivacy}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-2xl border text-[11px] font-black transition-all ${
+                isCallPrivacy
+                  ? "bg-primary text-primary-foreground border-primary shadow-sm"
+                  : "bg-card text-muted-foreground border-border"
+              }`}
+              title="Toggle Call Privacy Mode"
+            >
+              <Shield size={14} />
+              <span>{isCallPrivacy ? "PRIVACY" : "NORMAL"}</span>
+            </button>
+            {callLogs.length > 0 && (
+              <button
+                onClick={() => setShowClearConfirm(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-2xl bg-destructive/10 text-destructive border border-destructive/25 text-[11px] font-bold hover:bg-destructive/15 transition-colors"
+                title="Clear all call logs"
+              >
+                <Trash2 size={14} />
+                <span className="hidden sm:inline">Clear Logs</span>
+              </button>
+            )}
+            <div className="flex items-center gap-2 bg-card px-3 py-1.5 rounded-2xl border border-border shadow-sm">
               <Button
                 variant="ghost"
                 size="icon"
                 onClick={() => navigate("/endocard")}
-                className="h-8 w-8 rounded-xl shadow-sm hover:bg-gray-50 transition-colors p-1 flex items-center justify-center overflow-hidden"
+                className="h-8 w-8 rounded-xl p-1 flex items-center justify-center overflow-hidden"
               >
                 <img src={aiRobot} alt="Endocard AI" className="w-full h-full object-contain" />
               </Button>
-              <span className="text-[10px] font-black text-accent uppercase tracking-widest">Endocard</span>
+              <span className="text-[10px] font-black text-primary uppercase tracking-widest hidden sm:inline">Endocard</span>
             </div>
             <button 
               onClick={() => navigate("/contacts")}
-              className="w-11 h-11 rounded-2xl bg-[#000080] flex items-center justify-center text-white hover:bg-[#000066] shadow-lg shadow-blue-900/20 transition-all"
+              className="w-11 h-11 rounded-2xl bg-primary flex items-center justify-center text-primary-foreground shadow-sm transition-all"
             >
               <Plus size={24} />
             </button>
@@ -328,6 +373,29 @@ const Calls = () => {
           </div>
         )}
       </div>
+
+      {/* Confirm Clear Call Logs Modal */}
+      {showClearConfirm && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-card border border-border rounded-[26px] p-6 shadow-xl text-center space-y-4">
+            <div className="w-14 h-14 rounded-full bg-destructive/15 text-destructive flex items-center justify-center mx-auto">
+              <Trash2 size={24} />
+            </div>
+            <h3 className="text-lg font-black">Clear Call Logs?</h3>
+            <p className="text-sm text-muted-foreground">
+              Are you sure you want to clear your call log history? This action cannot be undone.
+            </p>
+            <div className="flex gap-2 pt-2">
+              <Button variant="outline" onClick={() => setShowClearConfirm(false)} className="flex-1 rounded-full font-bold">
+                Cancel
+              </Button>
+              <Button variant="destructive" onClick={handleClearAllLogs} className="flex-1 rounded-full font-bold">
+                Clear All
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </MainLayout>
   );
 };

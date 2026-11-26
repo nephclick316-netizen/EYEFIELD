@@ -89,10 +89,10 @@ const MessageBubble: React.FC<MessageBubbleProps> = ({
           )}
 
           <div className={cn(
-            "p-4 rounded-[2rem] shadow-sm relative",
+            "p-4 rounded-[24px] shadow-sm relative",
             isOutgoing 
-              ? "bg-[#000080] text-white rounded-tr-none" 
-              : "bg-secondary/30 text-foreground rounded-tl-none border border-white/5",
+              ? "bg-primary text-primary-foreground rounded-tr-md" 
+              : "bg-card text-foreground rounded-tl-md border border-border",
             isContact && "p-0 overflow-hidden bg-transparent border-none shadow-none"
           )}>
             {isContact && contactData ? (
@@ -131,6 +131,81 @@ const MessageBubble: React.FC<MessageBubbleProps> = ({
                   <UserPlus size={12} className="text-accent" />
                   <span className="text-[8px] font-black text-accent uppercase tracking-[0.2em]">Contact Shared</span>
                 </div>
+              </div>
+            ) : content?.startsWith("[PRODUCT_INQUIRY:") ? (
+              (() => {
+                const header = content.slice("[PRODUCT_INQUIRY:".length, content.indexOf("]"));
+                const body = content.slice(content.indexOf("]") + 1).trim();
+                const [pId, pName, pPrice, pThumb] = header.split("|");
+                return (
+                  <div className="space-y-2.5 w-60">
+                    <a
+                      href={`/marketplace/${pId}`}
+                      className="flex items-center gap-2.5 p-2 rounded-2xl bg-black/15 hover:bg-black/25 transition-colors"
+                    >
+                      {pThumb && <img src={pThumb} alt={pName} className="w-12 h-12 rounded-xl object-cover shrink-0" />}
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-bold line-clamp-2">{pName || "Product"}</p>
+                        {pPrice && <p className="text-[11px] font-black text-[#FF9800]">{pPrice}</p>}
+                      </div>
+                    </a>
+                    {body && <p className="text-sm leading-relaxed">{body}</p>}
+                    <a
+                      href={`/marketplace/${pId}`}
+                      className="block w-full text-center py-2 rounded-xl bg-[#FF9800] text-white text-xs font-bold"
+                    >
+                      View Product Details
+                    </a>
+                  </div>
+                );
+              })()
+            ) : content?.startsWith("[LOCATION:") ? (
+              (() => {
+                const payload = content.slice("[LOCATION:".length, content.indexOf("]"));
+                const [lat, lng, label] = payload.split("|");
+                const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
+                return (
+                  <a href={mapsUrl} target="_blank" rel="noreferrer" className="block space-y-1.5 w-56">
+                    <p className="text-sm font-bold">📍 {label || "Shared Location"}</p>
+                    <p className="text-[11px] opacity-75">{Number(lat).toFixed(4)}, {Number(lng).toFixed(4)}</p>
+                    <span className="inline-block text-xs font-black underline pt-1">Open in Maps</span>
+                  </a>
+                );
+              })()
+            ) : content?.startsWith("[CONTACT:") ? (
+              (() => {
+                const payload = content.slice("[CONTACT:".length, content.indexOf("]"));
+                const [cId, cName, cAvatar] = payload.split("|");
+                return (
+                  <a href={`/profile/${cId}`} className="flex items-center gap-3 w-52">
+                    <Avatar className="w-10 h-10">
+                      <AvatarImage src={cAvatar} />
+                      <AvatarFallback>{(cName || "U")[0]}</AvatarFallback>
+                    </Avatar>
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold truncate">{cName || "Contact"}</p>
+                      <span className="text-[11px] font-bold underline">View Profile</span>
+                    </div>
+                  </a>
+                );
+              })()
+            ) : mediaUrl && (mediaUrl.endsWith(".mp4") || type === "video") ? (
+              <div className="space-y-2 w-64">
+                <video src={mediaUrl} controls className="rounded-2xl max-h-60 w-full bg-black" />
+                {!isOutgoing && (
+                  <a href={mediaUrl} download className="inline-flex items-center gap-1.5 text-xs font-bold underline">
+                    <Download size={12} /> Download Video
+                  </a>
+                )}
+              </div>
+            ) : mediaUrl && (mediaUrl.endsWith(".mp3") || mediaUrl.endsWith(".m4a") || mediaUrl.endsWith(".wav") || type === "audio") ? (
+              <div className="space-y-1.5 w-60">
+                <audio src={mediaUrl} controls className="w-full h-9" />
+                {!isOutgoing && (
+                  <a href={mediaUrl} download className="inline-flex items-center gap-1.5 text-xs font-bold underline">
+                    <Download size={12} /> Download Audio
+                  </a>
+                )}
               </div>
             ) : mediaUrl ? (
               <div className="space-y-2">

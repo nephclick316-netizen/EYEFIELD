@@ -179,14 +179,20 @@ const ProductDetail = () => {
     }
   };
 
-  const handleChatClick = () => {
+  const handleChatClick = async () => {
     if (!user) {
       toast.error("Please login to chat with the seller");
       navigate("/login");
       return;
     }
-    if (seller?.id) {
-      navigate(`/chat?user=${seller.id}&productId=${product.id}`);
+    if (seller?.id && product) {
+      // Always force Normal Mode (never Privacy Mode) when chatting with a seller
+      localStorage.setItem(`privacy_mode_user_${seller.id}`, "false");
+      const thumb = productImages[0] || "";
+      const pName = product.name || product.title || "this product";
+      const pPrice = `${product.currency || "USD"} ${product.current_price ?? product.price ?? 0}`;
+      const inquiryPayload = `[PRODUCT_INQUIRY:${product.id}|${pName.replace(/\|/g, " ")}|${pPrice}|${thumb}]\nHello! Is ${pName} still available? I would like to know more about it.`;
+      navigate(`/chat?user=${seller.id}&productId=${product.id}&normalMode=1&prefill=${encodeURIComponent(inquiryPayload)}`);
     }
   };
 

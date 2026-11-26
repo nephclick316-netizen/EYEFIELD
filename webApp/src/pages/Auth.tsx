@@ -41,31 +41,66 @@ const Auth = () => {
   const [fullName, setFullName] = useState("");
   const [acceptTerms, setAcceptTerms] = useState(false);
 
-  const handleForgotPassword = async () => {
-    if (!email) {
-      toast.error("Please enter your email address to reset password.");
-      return;
-    }
-    try {
-      const { error } = await supabase.auth.resetPasswordForEmail(email);
-      if (error) throw error;
-      toast.success("Password reset instructions have been sent to your email.");
-    } catch (err: any) {
-      toast.error(err.message || "Failed to send reset email.");
-    }
+  // Wrong-password popup + 3-attempt lockout state
+  const [failedAttempts, setFailedAttempts] = useState<number>(() =>
+    Number(localStorage.getItem("eyefield_login_attempts") || "0")
+  );
+  const [lockoutUntil, setLockoutUntil] = useState<number>(() =>
+    Number(localStorage.getItem("eyefield_login_lockout") || "0")
+  );
+  const [nowMs, setNowMs] = useState(Date.now());
+  const [wrongCredDialog, setWrongCredDialog] = useState<{ open: boolean; message: string; locked: boolean }>({
+    open: false,
+    message: "",
+    locked: false,
+  });
+
+  useEffect(() => {
+    if (lockoutUntil <= Date.now()) return;
+    const iv = window.setInterval(() => {
+      const t = Date.now();
+      setNowMs(t);
+      if (t >= lockoutUntil) {
+        setFailedAttempts(0);
+        setLockoutUntil(0);
+        localStorage.setItem("eyefield_login_attempts", "0");
+        localStorage.setItem("eyefield_login_lockout", "0");
+      }
+    }, 1000);
+    return () => window.clearInterval(iv);
+  }, [lockoutUntil]);
+
+  const isLockedOut = isLogin && lockoutUntil > nowMs;
+  const lockoutSec = Math.max(0, Math.ceil((lockoutUntil - nowMs) / 1000));
+
+  const handleForgotPassword = () => {
+    navigate(`/forgot-password?email=${encodeURIComponent(email.trim())}`);
   };
 
   const handleAuth = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isLockedOut) {
+      navigator.vibrate?.(140);
+      setWrongCredDialog({
+        open: true,
+        locked: true,
+        message: `You exceeded 3 failed attempts. Please wait ${lockoutSec}s or reset your password.`,
+      });
+      return;
+    }
     setLoading(true);
 
     try {
       if (isLogin) {
         const { error } = await supabase.auth.signInWithPassword({
-          email,
+          email: email.trim(),
           password,
         });
         if (error) throw error;
+        setFailedAttempts(0);
+        setLockoutUntil(0);
+        localStorage.setItem("eyefield_login_attempts", "0");
+        localStorage.setItem("eyefield_login_lockout", "0");
         toast.success("Welcome back!");
         navigate("/");
       } else {
@@ -80,13 +115,13 @@ const Auth = () => {
           return;
         }
         const { error } = await supabase.auth.signUp({
-          email,
+          email: email.trim(),
           password,
           options: {
             data: {
               full_name: fullName,
-            }
-          }
+            },
+          },
         });
         if (error) throw error;
         toast.success("Account created! Check your email for verification.");
@@ -95,8 +130,33 @@ const Auth = () => {
           navigate("/onboarding");
         }
       }
-    } catch (error: any) {
-      toast.error(error.message);
+    } catch {
+      if (isLogin) {
+        navigator.vibrate?.([100, 50, 100]);
+        const next = failedAttempts + 1;
+        setFailedAttempts(next);
+        localStorage.setItem("eyefield_login_attempts", String(next));
+        if (next >= 3) {
+          const until = Date.now() + 60_000;
+          setLockoutUntil(until);
+          setNowMs(Date.now());
+          localStorage.setItem("eyefield_login_lockout", String(until));
+          setWrongCredDialog({
+            open: true,
+            locked: true,
+            message: "Wrong password. You reached the 3-attempt limit. Please wait 60 seconds or reset your password.",
+          });
+        } else {
+          const left = 3 - next;
+          setWrongCredDialog({
+            open: true,
+            locked: false,
+            message: `Wrong password, try again. (${left} attempt${left === 1 ? "" : "s"} left)`,
+          });
+        }
+      } else {
+        toast.error("Could not create account. Please check your details and try again.");
+      }
     } finally {
       setLoading(false);
     }
@@ -345,10 +405,43 @@ const Auth = () => {
             ))}
           </div>
           <p className="text-[10px] font-black text-muted-foreground uppercase tracking-[0.3em]">
-            © 2024 EYEFIELD
+            © 2026 EYEFIELD
           </p>
         </div>
       </motion.div>
+
+      {/* Wrong Password / 3-Attempt Lockout Popup */}
+      {wrongCredDialog.open && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-card border border-border rounded-[26px] p-6 shadow-xl text-center space-y-4 animate-shake">
+            <div className="w-14 h-14 rounded-full bg-destructive/15 text-destructive flex items-center justify-center mx-auto">
+              <Lock size={26} />
+            </div>
+            <h3 className="text-lg font-black">
+              {wrongCredDialog.locked ? "Too Many Attempts" : "Wrong Password"}
+            </h3>
+            <p className="text-sm text-muted-foreground">{wrongCredDialog.message}</p>
+            <div className="flex gap-2 pt-2">
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setWrongCredDialog((d) => ({ ...d, open: false }));
+                  handleForgotPassword();
+                }}
+                className="flex-1 rounded-full font-bold"
+              >
+                Reset Password
+              </Button>
+              <Button
+                onClick={() => setWrongCredDialog((d) => ({ ...d, open: false }))}
+                className="flex-1 rounded-full font-bold"
+              >
+                Try Again
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
