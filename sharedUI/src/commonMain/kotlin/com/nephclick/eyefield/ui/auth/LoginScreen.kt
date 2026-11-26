@@ -115,7 +115,7 @@ class LoginScreen : Screen {
                             navigator.replaceAll(MainScreen())
                         }
                     }) {
-                        Text("X", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onBackground)
+                        androidx.compose.material3.Icon(imageVector = com.nephclick.eyefield.ui.components.AppIcons.Close, contentDescription = "Close", tint = MaterialTheme.colorScheme.onBackground, modifier = Modifier.size(22.dp))
                     }
                 }
             }
@@ -482,7 +482,7 @@ class LoginScreen : Screen {
                                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                                 )
                                 Spacer(Modifier.width(8.dp))
-                                Text("→", style = MaterialTheme.typography.titleMedium)
+                                androidx.compose.material3.Icon(imageVector = com.nephclick.eyefield.ui.components.AppIcons.ArrowForward, contentDescription = null, modifier = Modifier.size(18.dp))
                             }
                         }
 

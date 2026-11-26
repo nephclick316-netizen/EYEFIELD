@@ -448,12 +448,7 @@ class CallsScreen : Screen {
                                                     colorFilter = ColorFilter.tint(if (log.callStatus == "missed" && !isOutgoing) Color.Red else MaterialTheme.colorScheme.onSurfaceVariant)
                                                 )
                                                 Spacer(modifier = Modifier.width(6.dp))
-                                                Text(
-                                                    text = if (isOutgoing) "↗" else "↙",
-                                                    color = if (log.callStatus == "missed" && !isOutgoing) Color.Red else Color.Gray,
-                                                    fontSize = 12.sp,
-                                                    fontWeight = FontWeight.Bold
-                                                )
+                                                androidx.compose.material3.Icon(imageVector = if (isOutgoing) com.nephclick.eyefield.ui.components.AppIcons.ArrowUpRight else com.nephclick.eyefield.ui.components.AppIcons.ArrowDownLeft, contentDescription = null, tint = if (log.callStatus == "missed" && !isOutgoing) Color.Red else Color.Gray, modifier = Modifier.size(13.dp))
                                                 Spacer(modifier = Modifier.width(4.dp))
                                                 Text(
                                                     text = log.createdAt?.take(16)?.replace("T", " ") ?: stringResource(Res.string.unknown_time),

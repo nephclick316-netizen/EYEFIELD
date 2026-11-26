@@ -244,6 +244,10 @@ class ChatDetailScreen(
         val handlePostSendDisappear: (ChatMessage) -> Unit = { sentMsg ->
             if (isPrivacyMode) {
                 senderSentTimes[sentMsg.id] = com.nephclick.eyefield.utils.getCurrentTimeMillis()
+                // Two-sided privacy: let the server expire this message even if nobody's app is open
+                scope.launch {
+                    if (Supabase.isBothUsersPrivacyActive(roomId)) Supabase.markMessagePrivate(sentMsg.id)
+                }
                 scope.launch {
                     // Sender side: disappear after 5 seconds with live countdown while still delivered to recipient
                     kotlinx.coroutines.delay(5_000L)
@@ -260,6 +264,16 @@ class ChatDetailScreen(
                     }
                 }
             }
+        }
+
+        // Block screenshots / screen recording while Privacy Mode is on (Android FLAG_SECURE)
+        com.nephclick.eyefield.utils.SecureScreen(enabled = isPrivacyMode)
+
+        // Tell the server which incoming private messages were seen, so it deletes them 60s later
+        // even if this app is closed before the local timer runs.
+        val incomingCountForSeen = messages.count { it.senderId != currentUserId }
+        LaunchedEffect(isPrivacyMode, incomingCountForSeen) {
+            if (isPrivacyMode && incomingCountForSeen > 0) Supabase.markPrivateMessagesSeen(roomId)
         }
 
         LaunchedEffect(isPrivacyMode, privacyActivatedAt) {
@@ -451,7 +465,7 @@ class ChatDetailScreen(
                                 kotlinx.serialization.json.Json.encodeToString(updated)
                             )
                         } catch (_: Exception) {}
-                        com.nephclick.eyefield.Supabase.sendMessage(newImageMsg)
+                        com.nephclick.eyefield.Supabase.sendMessage(newImageMsg, isPrivate = isPrivacyMode)
                         pendingIds.remove(newImageMsg.id)
                         handlePostSendDisappear(newImageMsg)
                     } catch (e: Exception) {
@@ -493,7 +507,7 @@ class ChatDetailScreen(
                                 kotlinx.serialization.json.Json.encodeToString(updated)
                             )
                         } catch (_: Exception) {}
-                        com.nephclick.eyefield.Supabase.sendMessage(newVideoMsg)
+                        com.nephclick.eyefield.Supabase.sendMessage(newVideoMsg, isPrivate = isPrivacyMode)
                         pendingIds.remove(newVideoMsg.id)
                         handlePostSendDisappear(newVideoMsg)
                     } catch(e: Exception) { println("Upload failed: ${e.message}") } finally { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { isUploadingMedia = false } }
@@ -531,7 +545,7 @@ class ChatDetailScreen(
                                 kotlinx.serialization.json.Json.encodeToString(updated)
                             )
                         } catch (_: Exception) {}
-                        com.nephclick.eyefield.Supabase.sendMessage(newDocMsg)
+                        com.nephclick.eyefield.Supabase.sendMessage(newDocMsg, isPrivate = isPrivacyMode)
                         pendingIds.remove(newDocMsg.id)
                         handlePostSendDisappear(newDocMsg)
                     } catch(e: Exception) { println("Upload failed: ${e.message}") } finally { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { isUploadingMedia = false } }
@@ -575,7 +589,7 @@ class ChatDetailScreen(
                                 kotlinx.serialization.json.Json.encodeToString(updated)
                             )
                         } catch (_: Exception) {}
-                        com.nephclick.eyefield.Supabase.sendMessage(newAudioMsg)
+                        com.nephclick.eyefield.Supabase.sendMessage(newAudioMsg, isPrivate = isPrivacyMode)
                         pendingIds.remove(newAudioMsg.id)
                         handlePostSendDisappear(newAudioMsg)
                     } catch (e: Exception) { println("Audio upload failed: ${e.message}") } finally {
@@ -606,7 +620,7 @@ class ChatDetailScreen(
                             kotlinx.serialization.json.Json.encodeToString(updated)
                         )
                     } catch (_: Exception) {}
-                    com.nephclick.eyefield.Supabase.sendMessage(locMsg)
+                    com.nephclick.eyefield.Supabase.sendMessage(locMsg, isPrivate = isPrivacyMode)
                     pendingIds.remove(locMsg.id)
                     handlePostSendDisappear(locMsg)
                 }
@@ -675,7 +689,7 @@ class ChatDetailScreen(
                 } catch (_: Exception) {}
                 scope.launch {
                     try {
-                        com.nephclick.eyefield.Supabase.sendMessage(newMessage)
+                        com.nephclick.eyefield.Supabase.sendMessage(newMessage, isPrivate = isPrivacyMode)
                         pendingIds.remove(newMessage.id)
                         handlePostSendDisappear(newMessage)
                         if (timelineEntries.isNotEmpty()) {
@@ -704,11 +718,7 @@ class ChatDetailScreen(
                             onClick = { navigator?.pop() },
                             modifier = Modifier.size(36.dp)
                         ) {
-                            Text(
-                                text = "←",
-                                fontSize = 22.sp,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
+                            androidx.compose.material3.Icon(imageVector = com.nephclick.eyefield.ui.components.AppIcons.ArrowBack, contentDescription = "Back", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(24.dp))
                         }
                         Spacer(modifier = Modifier.width(4.dp))
                         Row(
@@ -1069,7 +1079,7 @@ class ChatDetailScreen(
                                                 kotlinx.serialization.json.Json.encodeToString(updated)
                                             )
                                         } catch (_: Exception) {}
-                                        com.nephclick.eyefield.Supabase.sendMessage(newVoiceNote)
+                                        com.nephclick.eyefield.Supabase.sendMessage(newVoiceNote, isPrivate = isPrivacyMode)
                                         pendingIds.remove(newVoiceNote.id)
                                         handlePostSendDisappear(newVoiceNote)
                                         if (timelineEntries.isNotEmpty()) {
@@ -1350,12 +1360,7 @@ class ChatDetailScreen(
                                                 )
                                                 Spacer(modifier = Modifier.height(2.dp))
                                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                                    Text(
-                                                        text = if (isOutgoing) "↗" else "↙",
-                                                        color = if (isMissed) Color(0xFFEF4444) else Color.Gray,
-                                                        fontSize = 11.sp,
-                                                        fontWeight = FontWeight.Bold
-                                                    )
+                                                    androidx.compose.material3.Icon(imageVector = if (isOutgoing) com.nephclick.eyefield.ui.components.AppIcons.ArrowUpRight else com.nephclick.eyefield.ui.components.AppIcons.ArrowDownLeft, contentDescription = null, tint = if (isMissed) Color(0xFFEF4444) else Color.Gray, modifier = Modifier.size(12.dp))
                                                     Spacer(modifier = Modifier.width(4.dp))
                                                     Text(
                                                         text = try {
@@ -1634,12 +1639,7 @@ class ChatDetailScreen(
                                                         .padding(6.dp)
                                                         .clickable { fullScreenVideoUrl = videoSource }
                                                 ) {
-                                                    Text(
-                                                        text = "⛶",
-                                                        color = Color.White,
-                                                        fontSize = 13.sp,
-                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                                    )
+                                                    androidx.compose.material3.Icon(imageVector = com.nephclick.eyefield.ui.components.AppIcons.Expand, contentDescription = "Full screen", tint = Color.White, modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp).size(14.dp))
                                                 }
                                             }
                                         } else {
@@ -2144,19 +2144,19 @@ class ChatDetailScreen(
                                             }
                                         } else if (message.mediaUrl?.endsWith(".mp4") == true) {
                                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Text("🎥", fontSize = 24.sp)
+                                                androidx.compose.material3.Icon(imageVector = com.nephclick.eyefield.ui.components.AppIcons.VideoCam, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
                                                 Spacer(modifier = Modifier.width(8.dp))
                                                 Text(stringResource(Res.string.video_attachment), style = MaterialTheme.typography.bodyMedium, color = if (isDarkMode) Color.White else Color.Black)
                                             }
                                         } else if (message.mediaUrl?.endsWith(".pdf") == true || message.mediaUrl?.endsWith(".doc") == true || message.mediaUrl?.endsWith(".docx") == true) {
                                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Text("📄", fontSize = 24.sp)
+                                                androidx.compose.material3.Icon(imageVector = com.nephclick.eyefield.ui.components.AppIcons.Document, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
                                                 Spacer(modifier = Modifier.width(8.dp))
                                                 Text(stringResource(Res.string.document_attachment), style = MaterialTheme.typography.bodyMedium, color = if (isDarkMode) Color.White else Color.Black)
                                             }
                                         } else if (message.mediaUrl?.endsWith(".mp3") == true) {
                                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Text("🎤", fontSize = 24.sp)
+                                                androidx.compose.material3.Icon(imageVector = com.nephclick.eyefield.ui.components.AppIcons.Mic, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
                                                 Spacer(modifier = Modifier.width(8.dp))
                                                 Text("Voice Note", style = MaterialTheme.typography.bodyMedium, color = if (isDarkMode) Color.White else Color.Black)
                                             }
@@ -2802,7 +2802,7 @@ class ChatDetailScreen(
                                                     kotlinx.serialization.json.Json.encodeToString(updated)
                                                 )
                                             } catch (_: Exception) {}
-                                            com.nephclick.eyefield.Supabase.sendMessage(contactMsg)
+                                            com.nephclick.eyefield.Supabase.sendMessage(contactMsg, isPrivate = isPrivacyMode)
                                             pendingIds.remove(contactMsg.id)
                                             handlePostSendDisappear(contactMsg)
                                         }

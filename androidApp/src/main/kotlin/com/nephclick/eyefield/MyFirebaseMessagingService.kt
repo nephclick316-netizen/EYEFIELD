@@ -44,8 +44,11 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
                 stopService(Intent(this, IncomingCallService::class.java))
             } else if (type == "new_message" || type == "chat_message") {
                 val senderName = data["sender_name"] ?: data["senderName"] ?: "EyeField"
-                val preview = data["message"] ?: data["body"] ?: "New message"
                 val roomId = data["room_id"] ?: data["roomId"] ?: "general"
+                // Privacy Mode rooms never show message content on the lock screen / notification shade
+                val isPrivateRoom = com.nephclick.eyefield.utils.PersistentCache.getString("privacy_mode_$roomId") != "false"
+                val preview = if (isPrivateRoom) "New private message"
+                    else (data["message"] ?: data["body"] ?: "New message")
                 NotificationHelper.showMessageNotification(this, senderName, preview, roomId)
             }
         } else {

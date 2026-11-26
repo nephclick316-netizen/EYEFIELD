@@ -254,13 +254,24 @@ fun IncomingCallScreen(
                     shape = RoundedCornerShape(16.dp),
                     color = Color.White.copy(alpha = 0.12f)
                 ) {
-                    Text(
-                        text = if (isVideoCall) "📹 EyeField Video Call" else "📞 EyeField Voice Call",
-                        color = Color.White,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        androidx.compose.material3.Icon(
+                            imageVector = if (isVideoCall) com.nephclick.eyefield.ui.components.AppIcons.VideoCam else com.nephclick.eyefield.ui.components.AppIcons.Phone,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (isVideoCall) "EyeField Video Call" else "EyeField Voice Call",
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(20.dp))

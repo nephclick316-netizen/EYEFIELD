@@ -31,7 +31,7 @@ class ContactSupportScreen : Screen {
             topBar = {
                 CenterAlignedTopAppBar(
                     title = { Text(stringResource(Res.string.contact_us), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)) },
-                    navigationIcon = { TextButton(onClick = { navigator.pop() }) { Text("<") } }
+                    navigationIcon = { TextButton(onClick = { navigator.pop() }) { androidx.compose.material3.Icon(imageVector = com.nephclick.eyefield.ui.components.AppIcons.ArrowBack, contentDescription = "Back") } }
                 )
             }
         ) { padding ->

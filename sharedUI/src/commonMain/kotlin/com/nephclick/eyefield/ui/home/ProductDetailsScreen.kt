@@ -131,7 +131,7 @@ class ProductDetailsScreen(val productId: String) : Screen {
                         },
                         actions = {
                             IconButton(onClick = { expandedMenu = true }) {
-                                Text("⋮", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                                androidx.compose.material3.Icon(imageVector = com.nephclick.eyefield.ui.components.AppIcons.MoreVertical, contentDescription = stringResource(Res.string.more_options), tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(22.dp))
                             }
                             androidx.compose.material3.DropdownMenu(
                                 expanded = expandedMenu,
@@ -302,7 +302,7 @@ class ProductDetailsScreen(val productId: String) : Screen {
                             modifier = Modifier.fillMaxSize()
                         )
                         IconButton(onClick = { fullScreenImageUrl = null }, modifier = Modifier.align(Alignment.TopEnd).padding(16.dp)) {
-                            Text("✕", color = Color.White, style = MaterialTheme.typography.headlineMedium)
+                            androidx.compose.material3.Icon(imageVector = com.nephclick.eyefield.ui.components.AppIcons.Close, contentDescription = stringResource(Res.string.cancel), tint = Color.White, modifier = Modifier.size(26.dp))
                         }
                     }
                 }
@@ -496,7 +496,7 @@ class ProductDetailsScreen(val productId: String) : Screen {
                         // Limited Edition
                         if (p.isLimitedEdition) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("★", style = MaterialTheme.typography.titleMedium, color = Color(0xFFFFC107), modifier = Modifier.padding(end = 8.dp))
+                                androidx.compose.material3.Icon(imageVector = com.nephclick.eyefield.ui.components.AppIcons.StarFilled, contentDescription = null, tint = Color(0xFFFFC107), modifier = Modifier.padding(end = 8.dp).size(18.dp))
                                 Text(stringResource(Res.string.limited_edition), style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = Color(0xFFFFC107))
                             }
                         }
@@ -527,7 +527,7 @@ class ProductDetailsScreen(val productId: String) : Screen {
                             
                             val subCategory = p.subCategory
                             if (subCategory != null) {
-                                Text("→", modifier = Modifier.padding(horizontal = 8.dp), color = Color.Gray)
+                                androidx.compose.material3.Icon(imageVector = com.nephclick.eyefield.ui.components.AppIcons.ChevronRight, contentDescription = null, tint = Color.Gray, modifier = Modifier.padding(horizontal = 6.dp).size(16.dp))
                                 Surface(color = MaterialTheme.colorScheme.tertiaryContainer, shape = RoundedCornerShape(8.dp)) {
                                     Text(text = subCategory, color = MaterialTheme.colorScheme.onTertiaryContainer, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
                                 }
@@ -548,11 +548,11 @@ class ProductDetailsScreen(val productId: String) : Screen {
                         
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                             (1..5).forEach { star ->
-                                Text(
-                                    text = "★",
-                                    color = if (star <= selectedRating) Color(0xFFFFC107) else Color.LightGray,
-                                    style = MaterialTheme.typography.headlineMedium,
-                                    modifier = Modifier.clickable { selectedRating = star }
+                                androidx.compose.material3.Icon(
+                                    imageVector = com.nephclick.eyefield.ui.components.AppIcons.StarFilled,
+                                    contentDescription = "$star",
+                                    tint = if (star <= selectedRating) Color(0xFFFFC107) else Color.LightGray,
+                                    modifier = Modifier.size(32.dp).clickable { selectedRating = star }
                                 )
                             }
                         }
@@ -622,13 +622,13 @@ class ProductDetailsScreen(val productId: String) : Screen {
                                                 
                                                 if (reviewOwnerId == review.userId) {
                                                     IconButton(onClick = { reviewToDelete = review }, modifier = Modifier.size(24.dp)) {
-                                                        Text("✕", color = Color.Red, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold))
+                                                        androidx.compose.material3.Icon(imageVector = com.nephclick.eyefield.ui.components.AppIcons.Trash, contentDescription = stringResource(Res.string.delete), tint = Color.Red, modifier = Modifier.size(16.dp))
                                                     }
                                                 }
                                             }
                                             Row {
                                                 (1..5).forEach { s ->
-                                                    Text("★", color = if (s <= review.rating) Color(0xFFFFC107) else Color.LightGray, style = MaterialTheme.typography.labelSmall)
+                                                    androidx.compose.material3.Icon(imageVector = com.nephclick.eyefield.ui.components.AppIcons.StarFilled, contentDescription = null, tint = if (s <= review.rating) Color(0xFFFFC107) else Color.LightGray, modifier = Modifier.size(12.dp))
                                                 }
                                             }
                                             val reviewTextVal = review.reviewText

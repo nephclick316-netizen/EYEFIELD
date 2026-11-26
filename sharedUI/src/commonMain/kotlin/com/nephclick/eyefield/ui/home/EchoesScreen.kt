@@ -370,7 +370,7 @@ class EchoesScreen : Screen {
                                                             id = "msg_${room.id}",
                                                             userId = currentUserId,
                                                             title = "New Message",
-                                                            message = room.lastMessage ?: "",
+                                                            message = if (com.nephclick.eyefield.utils.PersistentCache.getString("privacy_mode_${room.id}") != "false") "New private message" else (room.lastMessage ?: ""),
                                                             createdAt = room.lastMessageTime
                                                         )
                                                     }
@@ -1225,7 +1225,7 @@ class EchoesScreen : Screen {
                                 }
                             }
                             IconButton(onClick = { showPulseViewer = false }) {
-                                Text("X", color = Color.White, fontWeight = FontWeight.Bold)
+                                androidx.compose.material3.Icon(imageVector = com.nephclick.eyefield.ui.components.AppIcons.Close, contentDescription = "Close", tint = Color.White, modifier = Modifier.size(22.dp))
                             }
                         }
 
@@ -1356,7 +1356,7 @@ class EchoesScreen : Screen {
                                     postLinkUrl = ""
                                     postHashtags = ""
                                 }) {
-                                    Text("X", color = MaterialTheme.colorScheme.onBackground, fontWeight = FontWeight.Bold)
+                                    androidx.compose.material3.Icon(imageVector = com.nephclick.eyefield.ui.components.AppIcons.Close, contentDescription = "Close", tint = MaterialTheme.colorScheme.onBackground, modifier = Modifier.size(22.dp))
                                 }
                             }
                             Spacer(modifier = Modifier.height(16.dp))
@@ -1645,6 +1645,10 @@ class EchoesScreen : Screen {
         val scope = rememberCoroutineScope()
         // Owner OR admin can delete. Uses the shared AdminAccess check, which falls back to the
         // cached profile when the auth session hasn't been restored yet.
+        val echoSavedStr = stringResource(Res.string.echo_saved)
+        val echoUnsavedStr = stringResource(Res.string.echo_unsaved)
+        val undoStr = stringResource(Res.string.undo)
+        val reportSentStr = stringResource(Res.string.report_sent_hidden)
         val canDeleteThisPost = com.nephclick.eyefield.utils.rememberCanModerate(post.userId)
         var showDeleteConfirm by remember { mutableStateOf(false) }
         var isDeletingPost by remember { mutableStateOf(false) }
@@ -1716,7 +1720,12 @@ class EchoesScreen : Screen {
                         UserAvatar(avatarUrl = postProfile?.avatarUrl, name = postProfile?.displayName(), size = 40.dp)
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(postProfile?.displayName() ?: "Loading...", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.onSurface)
+                            val loadedName = postProfile?.displayName()
+                            if (loadedName != null) {
+                                Text(loadedName, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.onSurface)
+                            } else {
+                                com.nephclick.eyefield.ui.components.SkeletonLine(width = 120.dp, height = 16.dp, modifier = Modifier.padding(vertical = 3.dp))
+                            }
                             Text("@${postProfile?.username ?: postProfile?.displayName()?.replace(" ", "")?.lowercase() ?: "..."} · ${com.nephclick.eyefield.utils.formatIsoToLocalDisplay(post.createdAt, relative = true)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
@@ -1736,6 +1745,15 @@ class EchoesScreen : Screen {
                                     scope.launch {
                                         Supabase.toggleSave(post.id, currentUserId)
                                         isSaved = !isSaved
+                                        com.nephclick.eyefield.ui.components.AppSnackbar.show(
+                                            text = if (isSaved) echoSavedStr else echoUnsavedStr,
+                                            actionLabel = undoStr
+                                        ) {
+                                            scope.launch {
+                                                Supabase.toggleSave(post.id, currentUserId)
+                                                isSaved = !isSaved
+                                            }
+                                        }
                                     }
                                 } else navigator?.push(LoginScreen())
                             })
@@ -1800,7 +1818,11 @@ class EchoesScreen : Screen {
 
                 // Location
                 if (!post.location.isNullOrBlank()) {
-                    Text("📍 ${post.location}", style = MaterialTheme.typography.labelSmall, color = Color.Gray)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        androidx.compose.material3.Icon(imageVector = com.nephclick.eyefield.ui.components.AppIcons.MapPin, contentDescription = null, tint = Color.Gray, modifier = Modifier.size(13.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(post.location!!, style = MaterialTheme.typography.labelSmall, color = Color.Gray)
+                    }
                     Spacer(modifier = Modifier.height(8.dp))
                 }
 
@@ -1867,7 +1889,7 @@ class EchoesScreen : Screen {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text(stringResource(Res.string.comments), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                             IconButton(onClick = { showComments = false }) {
-                                Text("X", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                                androidx.compose.material3.Icon(imageVector = com.nephclick.eyefield.ui.components.AppIcons.Close, contentDescription = "Close", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(22.dp))
                             }
                         }
                         Spacer(modifier = Modifier.height(8.dp))
@@ -1982,6 +2004,7 @@ class EchoesScreen : Screen {
                                 customReportReason = ""
                                 com.nephclick.eyefield.utils.GlobalState.hiddenPostIds.value = com.nephclick.eyefield.utils.GlobalState.hiddenPostIds.value + post.id
                                 onReported()
+                                com.nephclick.eyefield.ui.components.AppSnackbar.show(reportSentStr)
                             }
                         }, modifier = Modifier.align(Alignment.End)) {
                             Text(stringResource(Res.string.send), color = MaterialTheme.colorScheme.error)
@@ -2152,7 +2175,12 @@ class EchoesScreen : Screen {
                 ) {
                     UserAvatar(avatarUrl = postProfile?.avatarUrl, name = postProfile?.displayName(), size = 40.dp)
                     Spacer(modifier = Modifier.width(12.dp))
-                    Text(postProfile?.fullName ?: "Loading...", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White)
+                    val fsName = postProfile?.fullName
+                    if (fsName != null) {
+                        Text(fsName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White)
+                    } else {
+                        com.nephclick.eyefield.ui.components.SkeletonLine(width = 120.dp, height = 16.dp, onDark = true)
+                    }
                 }
             }
 
@@ -2262,7 +2290,7 @@ class EchoesScreen : Screen {
 
             // Close button
             IconButton(onClick = onClose, modifier = Modifier.align(Alignment.TopEnd).padding(top = 16.dp, end = 8.dp)) {
-                Text("X", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                androidx.compose.material3.Icon(imageVector = com.nephclick.eyefield.ui.components.AppIcons.Close, contentDescription = "Close", tint = Color.White, modifier = Modifier.size(22.dp))
             }
         }
         
@@ -2274,7 +2302,7 @@ class EchoesScreen : Screen {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text(stringResource(Res.string.comments), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                             IconButton(onClick = { showComments = false }) {
-                                Text("X", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                                androidx.compose.material3.Icon(imageVector = com.nephclick.eyefield.ui.components.AppIcons.Close, contentDescription = "Close", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(22.dp))
                             }
                         }
                         Spacer(modifier = Modifier.height(8.dp))

@@ -990,7 +990,11 @@ object Supabase {
         }
     }
 
-    suspend fun sendMessage(message: com.nephclick.eyefield.models.ChatMessage) {
+    /**
+     * @param isPrivate when true (Privacy Mode) the room preview stores a placeholder instead of the
+     * message text, so private content never outlives the message in `chat_rooms.last_message`.
+     */
+    suspend fun sendMessage(message: com.nephclick.eyefield.models.ChatMessage, isPrivate: Boolean = false) {
         try {
             val safeMessage = if (message.id.isBlank()) {
                 message.copy(id = com.nephclick.eyefield.models.generateUUID())
@@ -1004,7 +1008,7 @@ object Supabase {
                 com.nephclick.eyefield.models.getIsoTimestamp()
             }
             val update = com.nephclick.eyefield.models.ChatRoomUpdate(
-                lastMessage = safeMessage.text,
+                lastMessage = if (isPrivate) PRIVATE_MESSAGE_PREVIEW else safeMessage.text,
                 lastMessageTime = timestamp
             )
             client.postgrest["chat_rooms"].update(update) {
@@ -1067,6 +1071,41 @@ object Supabase {
                 filter { eq("id", roomId) }
             }
         } catch (_: Exception) {}
+    }
+
+    // ===== PRIVACY MODE: SERVER-SIDE EXPIRY (see sql/privacy_server_expiry.sql) =====
+
+    /**
+     * Sender side: give a private message a server-side expiry (safety net if it's never opened).
+     * Safe no-op if the SQL migration hasn't been applied.
+     */
+    const val PRIVATE_MESSAGE_PREVIEW = "Private message"
+
+    suspend fun markMessagePrivate(messageId: String, ttlSeconds: Int = 86_400) {
+        try {
+            client.postgrest.rpc(
+                "mark_message_private",
+                kotlinx.serialization.json.buildJsonObject {
+                    put("p_message_id", kotlinx.serialization.json.JsonPrimitive(messageId))
+                    put("p_ttl_seconds", kotlinx.serialization.json.JsonPrimitive(ttlSeconds))
+                }
+            )
+        } catch (e: Exception) { println("markMessagePrivate: ${e.message}") }
+    }
+
+    /**
+     * Recipient side: the private messages in [roomId] were seen — the server deletes them 60s later,
+     * even if this app is closed before its local timer fires.
+     */
+    suspend fun markPrivateMessagesSeen(roomId: String) {
+        try {
+            client.postgrest.rpc(
+                "mark_private_messages_seen",
+                kotlinx.serialization.json.buildJsonObject {
+                    put("p_room_id", kotlinx.serialization.json.JsonPrimitive(roomId))
+                }
+            )
+        } catch (e: Exception) { println("markPrivateMessagesSeen: ${e.message}") }
     }
 
     /** Returns true ONLY if BOTH participants have Privacy Mode enabled on this room. */

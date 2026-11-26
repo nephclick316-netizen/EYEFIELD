@@ -40,7 +40,7 @@ class AdminDashboardScreen : Screen {
                 topBar = {
                     TopAppBar(
                         title = { Text(stringResource(Res.string.admin_dashboard)) },
-                        navigationIcon = { IconButton(onClick = { navigator.pop() }) { Text("<") } }
+                        navigationIcon = { IconButton(onClick = { navigator.pop() }) { Icon(com.nephclick.eyefield.ui.components.AppIcons.ArrowBack, contentDescription = "Back") } }
                     )
                 }
             ) { pv ->
@@ -70,7 +70,7 @@ class AdminDashboardScreen : Screen {
                         title = { Text(stringResource(Res.string.admin_dashboard), fontWeight = FontWeight.Bold) },
                         navigationIcon = {
                             IconButton(onClick = { navigator.pop() }) {
-                                Text("<")
+                                androidx.compose.material3.Icon(imageVector = com.nephclick.eyefield.ui.components.AppIcons.ArrowBack, contentDescription = "Back")
                             }
                         }
                     )
@@ -832,7 +832,7 @@ class AdminDashboardScreen : Screen {
                                     Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(prod.name, fontWeight = FontWeight.Bold)
-                                            Text("${prod.currency} ${prod.currentPrice} • ${if (prod.isLimitedEdition) "★ Limited Offer" else "Standard"}", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+                                            Text("${prod.currency} ${prod.currentPrice} • ${if (prod.isLimitedEdition) "Limited Offer" else "Standard"}", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
                                         }
                                         TextButton(onClick = {
                                             val next = !prod.isLimitedEdition

@@ -114,7 +114,7 @@ class AllProductsScreen : Screen {
                                 modifier = Modifier.clickable { showCurrencyDropdown = true }
                             ) {
                                 Row(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Text(currencyFlags[selectedCurrency] ?: "🏳️", style = MaterialTheme.typography.labelSmall)
+                                    currencyFlags[selectedCurrency]?.let { Text(it, style = MaterialTheme.typography.labelSmall) } ?: androidx.compose.material3.Icon(imageVector = com.nephclick.eyefield.ui.components.AppIcons.Globe, contentDescription = null, tint = MaterialTheme.colorScheme.onBackground, modifier = Modifier.size(14.dp))
                                     Spacer(Modifier.width(4.dp))
                                     Text("$selectedCurrency", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.onBackground)
                                 }

@@ -52,6 +52,8 @@ import eyefield.sharedui.generated.resources.volume
 import eyefield.sharedui.generated.resources.volume_mute
 import eyefield.sharedui.generated.resources.video
 import eyefield.sharedui.generated.resources.photo_camera
+import eyefield.sharedui.generated.resources.*
+import org.jetbrains.compose.resources.stringResource
 
 @Composable
 actual fun NativeCallUI(
@@ -80,6 +82,16 @@ actual fun NativeCallUI(
     var showControls by remember { mutableStateOf(true) }
     var callDuration by remember { mutableStateOf(0) }
 
+    // Connection health
+    var isReconnecting by remember { mutableStateOf(false) }          // our own link dropped, SDK is retrying
+    var isRemoteReconnecting by remember { mutableStateOf(false) }    // the other side dropped, waiting for them
+    var localQuality by remember { mutableStateOf(0) }                 // Agora QUALITY_* (0 unknown, 1 best … 6 down)
+    var remoteQuality by remember { mutableStateOf(0) }
+    var isOnHoldForPhoneCall by remember { mutableStateOf(false) }    // a cellular call / other app took audio focus
+    var audioRoute by remember { mutableStateOf(if (isVideoCall) Constants.AUDIO_ROUTE_SPEAKERPHONE else Constants.AUDIO_ROUTE_EARPIECE) }
+    var remoteDropJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    val strCallDropped = stringResource(Res.string.call_dropped_lost)
+
     // RtcEngine Event Handler
     val rtcEventHandler = remember {
         object : IRtcEngineEventHandler() {
@@ -93,15 +105,71 @@ actual fun NativeCallUI(
             override fun onUserJoined(uid: Int, elapsed: Int) {
                 android.util.Log.d("AgoraCall", "onUserJoined: uid=$uid")
                 coroutineScope.launch {
+                    remoteDropJob?.cancel()
+                    remoteDropJob = null
+                    isRemoteReconnecting = false
                     remoteUid = uid
                     isRemoteLeft = false
                 }
+            }
+
+            override fun onConnectionStateChanged(state: Int, reason: Int) {
+                android.util.Log.d("AgoraCall", "onConnectionStateChanged: state=$state reason=$reason")
+                coroutineScope.launch {
+                    when (state) {
+                        Constants.CONNECTION_STATE_RECONNECTING -> isReconnecting = true
+                        Constants.CONNECTION_STATE_CONNECTED -> isReconnecting = false
+                        Constants.CONNECTION_STATE_FAILED -> {
+                            isReconnecting = false
+                            Toast.makeText(context, strCallDropped, Toast.LENGTH_LONG).show()
+                            rtcEngine?.leaveChannel()
+                            RtcEngine.destroy()
+                            rtcEngine = null
+                            onCallEnded()
+                        }
+                    }
+                }
+            }
+
+            override fun onRejoinChannelSuccess(channel: String?, uid: Int, elapsed: Int) {
+                coroutineScope.launch { isReconnecting = false }
+            }
+
+            override fun onNetworkQuality(uid: Int, txQuality: Int, rxQuality: Int) {
+                // uid 0 = this device; anything else = the other participant
+                val q = maxOf(txQuality, rxQuality)
+                coroutineScope.launch {
+                    if (uid == 0) localQuality = q else if (uid == remoteUid) remoteQuality = q
+                }
+            }
+
+            override fun onAudioRouteChanged(routing: Int) {
+                coroutineScope.launch { audioRoute = routing }
             }
 
             override fun onUserOffline(uid: Int, reason: Int) {
                 android.util.Log.d("AgoraCall", "onUserOffline: uid=$uid, reason=$reason")
                 coroutineScope.launch {
                     if (remoteUid == uid || remoteUid == null) {
+                        if (reason == Constants.USER_OFFLINE_DROPPED) {
+                            // Network drop on their side — wait for them to rejoin instead of hanging up
+                            isRemoteReconnecting = true
+                            remoteDropJob?.cancel()
+                            remoteDropJob = coroutineScope.launch {
+                                delay(20_000)
+                                if (isRemoteReconnecting) {
+                                    isRemoteReconnecting = false
+                                    remoteUid = null
+                                    isRemoteLeft = true
+                                    delay(1500)
+                                    rtcEngine?.leaveChannel()
+                                    RtcEngine.destroy()
+                                    rtcEngine = null
+                                    onCallEnded()
+                                }
+                            }
+                            return@launch
+                        }
                         remoteUid = null
                         isRemoteLeft = true
                         delay(1500)
@@ -147,6 +215,17 @@ actual fun NativeCallUI(
                     setChannelProfile(Constants.CHANNEL_PROFILE_COMMUNICATION)
                     if (isVideoCall) {
                         enableVideo()
+                        // Adaptive quality: 640x360@15fps baseline, Agora lowers resolution/fps on weak networks
+                        setVideoEncoderConfiguration(
+                            io.agora.rtc2.video.VideoEncoderConfiguration(
+                                io.agora.rtc2.video.VideoEncoderConfiguration.VD_640x360,
+                                io.agora.rtc2.video.VideoEncoderConfiguration.FRAME_RATE.FRAME_RATE_FPS_15,
+                                io.agora.rtc2.video.VideoEncoderConfiguration.STANDARD_BITRATE,
+                                io.agora.rtc2.video.VideoEncoderConfiguration.ORIENTATION_MODE.ORIENTATION_MODE_ADAPTIVE
+                            ).apply {
+                                degradationPrefer = io.agora.rtc2.video.VideoEncoderConfiguration.DEGRADATION_PREFERENCE.MAINTAIN_BALANCED
+                            }
+                        )
                         startPreview()
                     } else {
                         enableAudio()
@@ -246,7 +325,48 @@ actual fun NativeCallUI(
             }
         }
 
+        // Audio focus: pauses music/videos for the call, and puts the call on hold when a
+        // cellular call (or another call app) takes the audio.
+        val audioManager = context.getSystemService(android.content.Context.AUDIO_SERVICE) as? android.media.AudioManager
+        val focusListener = android.media.AudioManager.OnAudioFocusChangeListener { change ->
+            when (change) {
+                android.media.AudioManager.AUDIOFOCUS_LOSS,
+                android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                    isOnHoldForPhoneCall = true
+                    rtcEngine?.muteLocalAudioStream(true)
+                    rtcEngine?.muteAllRemoteAudioStreams(true)
+                }
+                android.media.AudioManager.AUDIOFOCUS_GAIN -> {
+                    isOnHoldForPhoneCall = false
+                    rtcEngine?.muteLocalAudioStream(isMicMuted)
+                    rtcEngine?.muteAllRemoteAudioStreams(false)
+                }
+            }
+        }
+        val focusRequest = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                .setAudioAttributes(
+                    android.media.AudioAttributes.Builder()
+                        .setUsage(android.media.AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                .setOnAudioFocusChangeListener(focusListener)
+                .build()
+        } else null
+        try {
+            if (focusRequest != null) audioManager?.requestAudioFocus(focusRequest)
+            else @Suppress("DEPRECATION") audioManager?.requestAudioFocus(
+                focusListener, android.media.AudioManager.STREAM_VOICE_CALL, android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
+            )
+        } catch (_: Throwable) {}
+
         onDispose {
+            try {
+                if (focusRequest != null) audioManager?.abandonAudioFocusRequest(focusRequest)
+                else @Suppress("DEPRECATION") audioManager?.abandonAudioFocus(focusListener)
+            } catch (_: Throwable) {}
+            remoteDropJob?.cancel()
             try {
                 if (proximityWakeLock?.isHeld == true) {
                     proximityWakeLock.release()
@@ -266,6 +386,48 @@ actual fun NativeCallUI(
             String.format("%02d:%02d:%02d", hrs, remMins, secs)
         } else {
             String.format("%02d:%02d", mins, secs)
+        }
+    }
+
+    LaunchedEffect(audioRoute) { isSpeakerOn = audioRoute == Constants.AUDIO_ROUTE_SPEAKERPHONE }
+    val isBluetooth = audioRoute == Constants.AUDIO_ROUTE_BLUETOOTH_DEVICE_HFP || audioRoute == Constants.AUDIO_ROUTE_BLUETOOTH_DEVICE_A2DP
+    val isHeadset = audioRoute == Constants.AUDIO_ROUTE_HEADSET || audioRoute == Constants.AUDIO_ROUTE_HEADSETNOMIC
+    // Poor = Agora quality 4 (poor) / 5 (bad) / 6 (down) on either side
+    val worstQuality = maxOf(localQuality, remoteQuality)
+    val strOnHold = stringResource(Res.string.call_on_hold_phone)
+    val strReconnecting = stringResource(Res.string.call_reconnecting)
+    val strRemoteDropped = stringResource(Res.string.call_remote_dropped, otherUserName)
+    val strWeakLocal = stringResource(Res.string.call_weak_local)
+    val strWeakRemote = stringResource(Res.string.call_weak_remote, otherUserName)
+    val connectionBanner: String? = when {
+        isOnHoldForPhoneCall -> strOnHold
+        isReconnecting -> strReconnecting
+        isRemoteReconnecting -> strRemoteDropped
+        isConnected && worstQuality >= 4 -> if (localQuality >= remoteQuality) strWeakLocal else strWeakRemote
+        else -> null
+    }
+
+    @Composable
+    fun ConnectionBanner(modifier: Modifier = Modifier) {
+        AnimatedVisibility(visible = connectionBanner != null, enter = fadeIn(), exit = fadeOut(), modifier = modifier) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = if (isReconnecting || isRemoteReconnecting || isOnHoldForPhoneCall) Color(0xE6B45309) else Color(0xCC1F2937)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (isReconnecting || isRemoteReconnecting) {
+                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = Color.White)
+                        Spacer(modifier = Modifier.width(8.dp))
+                    } else {
+                        SignalBars(quality = worstQuality)
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+                    Text(connectionBanner ?: "", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
         }
     }
 
@@ -445,6 +607,10 @@ actual fun NativeCallUI(
                                 color = if (isConnected) Color(0xFF4ADE80) else Color(0xFFFBBF24),
                                 fontSize = 13.sp
                             )
+                            if (isConnected) {
+                                Spacer(modifier = Modifier.width(8.dp))
+                                SignalBars(quality = worstQuality)
+                            }
                         }
                     }
 
@@ -468,6 +634,14 @@ actual fun NativeCallUI(
                     }
                 }
             }
+
+            // Connection banner (always visible, independent of controls)
+            ConnectionBanner(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 64.dp)
+            )
 
             // Bottom Controls Bar (fades on tap)
             AnimatedVisibility(
@@ -644,15 +818,32 @@ actual fun NativeCallUI(
                         shape = RoundedCornerShape(16.dp),
                         color = Color.White.copy(alpha = 0.08f)
                     ) {
-                        Text(
-                            text = "🔒 End-to-End Encrypted Voice Call",
-                            color = Color.White.copy(alpha = 0.7f),
-                            fontSize = 12.sp,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = com.nephclick.eyefield.ui.components.AppIcons.ShieldLock,
+                                contentDescription = null,
+                                tint = Color.White.copy(alpha = 0.7f),
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "EyeField Voice Call",
+                                color = Color.White.copy(alpha = 0.7f),
+                                fontSize = 12.sp
+                            )
+                            if (isConnected) {
+                                Spacer(modifier = Modifier.width(8.dp))
+                                SignalBars(quality = worstQuality)
+                            }
+                        }
                     }
 
-                    Spacer(modifier = Modifier.height(20.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
+                    ConnectionBanner()
+                    Spacer(modifier = Modifier.height(12.dp))
 
                     Text(
                         text = if (isConnected) formatDuration(callDuration) else "Connecting...",
@@ -725,7 +916,7 @@ actual fun NativeCallUI(
                         text = if (isRemoteLeft) {
                             "Call Ended"
                         } else if (!isConnected) {
-                            "Establishing secure connection..."
+                            "Connecting..."
                         } else if (isMicMuted) {
                             "Microphone Muted"
                         } else {
@@ -831,7 +1022,12 @@ actual fun NativeCallUI(
                             }
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = if (isSpeakerOn) "Speaker" else "Earpiece",
+                                text = when {
+                                    isBluetooth -> stringResource(Res.string.route_bluetooth)
+                                    isHeadset -> stringResource(Res.string.route_headset)
+                                    isSpeakerOn -> stringResource(Res.string.route_speaker)
+                                    else -> stringResource(Res.string.route_earpiece)
+                                },
                                 color = Color.White.copy(alpha = 0.8f),
                                 fontSize = 12.sp
                             )
@@ -839,6 +1035,36 @@ actual fun NativeCallUI(
                     }
                 }
             }
+        }
+    }
+}
+
+/** Four-bar signal indicator driven by Agora network quality (1 = excellent … 6 = down, 0 = unknown). */
+@Composable
+private fun SignalBars(quality: Int, modifier: Modifier = Modifier) {
+    val activeBars = when (quality) {
+        1 -> 4
+        2 -> 3
+        3 -> 2
+        4, 5 -> 1
+        6 -> 0
+        else -> 4
+    }
+    val color = when {
+        activeBars >= 3 -> Color(0xFF4ADE80)
+        activeBars == 2 -> Color(0xFFFBBF24)
+        else -> Color(0xFFF87171)
+    }
+    Row(modifier = modifier.height(12.dp), verticalAlignment = Alignment.Bottom) {
+        for (i in 1..4) {
+            Box(
+                modifier = Modifier
+                    .padding(horizontal = 0.75.dp)
+                    .width(3.dp)
+                    .height((3 * i).dp)
+                    .clip(RoundedCornerShape(1.dp))
+                    .background(if (i <= activeBars) color else Color.White.copy(alpha = 0.25f))
+            )
         }
     }
 }

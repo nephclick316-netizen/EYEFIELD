@@ -166,6 +166,9 @@ fun App() {
             SlideTransition(navigator) { screen ->
                 com.nephclick.eyefield.ui.adaptive.AdaptiveScreenHost(screen)
             }
+
+            // App-wide snackbar (Saved / Report sent / Undo) above every screen
+            com.nephclick.eyefield.ui.components.AppSnackbarHost()
         }
     }
 }

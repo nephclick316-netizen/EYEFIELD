@@ -117,12 +117,7 @@ fun <T> IosSlidingPicker(
                             )
                         }
                         if (isSelected) {
-                            Text(
-                                text = "✓",
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 18.sp
-                            )
+                            androidx.compose.material3.Icon(imageVector = com.nephclick.eyefield.ui.components.AppIcons.SingleCheck, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                         }
                     }
                     HorizontalDivider(

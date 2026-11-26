@@ -26,6 +26,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
+import eyefield.sharedui.generated.resources.Res
+import eyefield.sharedui.generated.resources.*
+import org.jetbrains.compose.resources.stringResource
 import com.nephclick.eyefield.utils.applyImageAdjustments
 import com.nephclick.eyefield.utils.trimVideo
 import kotlinx.coroutines.Dispatchers
@@ -255,7 +258,11 @@ fun ProPhotoEditorDialog(
                                 if (!basicMode) skinSmooth = 0.25f
                             }
                         ) {
-                            Text("✨ Auto", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp))
+                            Row(modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(AppIcons.Sparkles, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Auto", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
                         }
                         Surface(
                             shape = RoundedCornerShape(16.dp),
@@ -446,6 +453,7 @@ fun ProVideoEditorDialog(
     var isMuted by remember { mutableStateOf(false) }
     var isProcessing by remember { mutableStateOf(false) }
     var errorText by remember { mutableStateOf<String?>(null) }
+    val editFailedStr = stringResource(Res.string.video_edit_failed)
 
     LaunchedEffect(videoBytes) {
         val path = com.nephclick.eyefield.utils.writeTempVideoFile(videoBytes)
@@ -492,10 +500,10 @@ fun ProVideoEditorDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     TextButton(onClick = onDismiss, enabled = !isProcessing) {
-                        Text("Cancel", color = Color.White.copy(alpha = 0.8f))
+                        Text(stringResource(Res.string.cancel), color = Color.White.copy(alpha = 0.8f))
                     }
                     Text(
-                        text = "Video Studio",
+                        text = stringResource(Res.string.video_studio),
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                         color = Color.White
                     )
@@ -515,7 +523,7 @@ fun ProVideoEditorDialog(
                                 if (result != null) {
                                     onApply(result)
                                 } else {
-                                    errorText = "Couldn't apply the edit on this device. Use the original video instead?"
+                                    errorText = editFailedStr
                                 }
                             }
                         },
@@ -525,7 +533,7 @@ fun ProVideoEditorDialog(
                         if (isProcessing) {
                             CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
                         } else {
-                            Text("Use Video", fontWeight = FontWeight.Bold)
+                            Text(stringResource(Res.string.use_video), fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -551,7 +559,7 @@ fun ProVideoEditorDialog(
                             modifier = Modifier.fillMaxSize()
                         )
                         previewFailed -> Text(
-                            "Preview unavailable — the video will still upload.",
+                            stringResource(Res.string.video_preview_unavailable),
                             color = Color.White.copy(alpha = 0.7f),
                             fontSize = 13.sp
                         )
@@ -563,7 +571,7 @@ fun ProVideoEditorDialog(
 
                 // Trim
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Trim", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color.White)
+                    Text(stringResource(Res.string.trim), fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color.White)
                     Text(
                         "${fmt(range.start)} – ${fmt(range.endInclusive)}  •  ${fmt(clipLen)}",
                         fontSize = 12.sp,
@@ -582,7 +590,7 @@ fun ProVideoEditorDialog(
                 )
                 if (tooLong) {
                     Text(
-                        "Clips can be at most ${maxDurationSeconds.toInt()}s — drag the handles to shorten it.",
+                        stringResource(Res.string.video_too_long, maxDurationSeconds.toInt()),
                         color = Color(0xFFFF8A80),
                         fontSize = 12.sp
                     )
@@ -605,13 +613,21 @@ fun ProVideoEditorDialog(
                         color = if (isMuted) Color(0xFFEF4444).copy(alpha = 0.22f) else Color.White.copy(alpha = 0.12f),
                         modifier = Modifier.clickable(enabled = !isProcessing) { isMuted = !isMuted }
                     ) {
-                        Text(
-                            text = if (isMuted) "🔇 Sound removed" else "🔊 Original sound",
-                            color = if (isMuted) Color(0xFFFF8A80) else Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                        )
+                        Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = if (isMuted) AppIcons.SpeakerOff else AppIcons.SpeakerOn,
+                                contentDescription = null,
+                                tint = if (isMuted) Color(0xFFFF8A80) else Color.White,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (isMuted) stringResource(Res.string.sound_removed) else stringResource(Res.string.original_sound),
+                                color = if (isMuted) Color(0xFFFF8A80) else Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
 
@@ -619,7 +635,7 @@ fun ProVideoEditorDialog(
                     Spacer(modifier = Modifier.height(8.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(msg, color = Color(0xFFFF8A80), fontSize = 12.sp, modifier = Modifier.weight(1f))
-                        TextButton(onClick = { onApply(videoBytes) }) { Text("Use original") }
+                        TextButton(onClick = { onApply(videoBytes) }) { Text(stringResource(Res.string.use_original)) }
                     }
                 }
             }

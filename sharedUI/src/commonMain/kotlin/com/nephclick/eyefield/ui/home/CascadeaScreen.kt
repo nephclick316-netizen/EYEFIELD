@@ -340,7 +340,7 @@ class CascadeaScreen : Screen {
                             modifier = Modifier.clickable { showCurrencyDropdown = true }
                         ) {
                             Row(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text(currencyFlags[selectedCurrency] ?: "🌍", style = MaterialTheme.typography.labelSmall)
+                                currencyFlags[selectedCurrency]?.let { Text(it, style = MaterialTheme.typography.labelSmall) } ?: androidx.compose.material3.Icon(imageVector = com.nephclick.eyefield.ui.components.AppIcons.Globe, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(14.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text(selectedCurrency, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.onSurface)
                                 Spacer(Modifier.width(3.dp))
@@ -764,7 +764,7 @@ class CascadeaScreen : Screen {
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
-                            Text("⌄", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            androidx.compose.material3.Icon(imageVector = com.nephclick.eyefield.ui.components.AppIcons.ChevronDown, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                         }
                     }
 
@@ -789,7 +789,7 @@ class CascadeaScreen : Screen {
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
-                            Text("⌄", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            androidx.compose.material3.Icon(imageVector = com.nephclick.eyefield.ui.components.AppIcons.ChevronDown, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                         }
                     }
 
@@ -948,9 +948,9 @@ class CascadeaScreen : Screen {
         )
         val formattedRating = if (reviewCount > 0 || ratingAvg > 0.0) {
             val rounded = ((ratingAvg * 10.0).toInt() / 10.0)
-            "★ $rounded ($reviewCount)"
+            "$rounded ($reviewCount)"
         } else {
-            "★ 0.0 (0)"
+            "0.0 (0)"
         }
         val adaptive = rememberAdaptive()
 
@@ -1088,12 +1088,16 @@ class CascadeaScreen : Screen {
                         overflow = TextOverflow.Ellipsis
                     )
                     Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = formattedRating,
-                        maxLines = 1,
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = Color(0xFFFFC107)
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        androidx.compose.material3.Icon(imageVector = com.nephclick.eyefield.ui.components.AppIcons.StarFilled, contentDescription = null, tint = Color(0xFFFFC107), modifier = Modifier.size(12.dp))
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text(
+                            text = formattedRating,
+                            maxLines = 1,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = Color(0xFFFFC107)
+                        )
+                    }
                 }
             }
         }

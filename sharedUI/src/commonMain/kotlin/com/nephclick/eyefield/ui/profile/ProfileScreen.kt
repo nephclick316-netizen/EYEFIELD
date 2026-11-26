@@ -259,7 +259,7 @@ class ProfileScreen(val providedUserId: String? = null) : Screen {
                     navigationIcon = {
                         if (isOwnProfile == false) {
                             IconButton(onClick = { navigator.pop() }) {
-                                Text("←", style = MaterialTheme.typography.titleLarge)
+                                androidx.compose.material3.Icon(imageVector = com.nephclick.eyefield.ui.components.AppIcons.ArrowBack, contentDescription = "Back")
                             }
                         }
                     },
@@ -395,7 +395,7 @@ class ProfileScreen(val providedUserId: String? = null) : Screen {
                                                     Text("$cols $columnString", style = MaterialTheme.typography.bodyMedium)
                                                     if (gridColumns == cols) {
                                                         Spacer(modifier = Modifier.width(8.dp))
-                                                        Text("✓", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                                        androidx.compose.material3.Icon(imageVector = com.nephclick.eyefield.ui.components.AppIcons.SingleCheck, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
                                                     }
                                                 }
                                             },
@@ -1266,7 +1266,7 @@ class ProfileScreen(val providedUserId: String? = null) : Screen {
 
             // Close button
             IconButton(onClick = onClose, modifier = Modifier.align(Alignment.TopEnd).padding(top = 16.dp, end = 8.dp)) {
-                Text("X", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                androidx.compose.material3.Icon(imageVector = com.nephclick.eyefield.ui.components.AppIcons.Close, contentDescription = "Close", tint = Color.White, modifier = Modifier.size(22.dp))
             }
         }
 
@@ -1278,7 +1278,7 @@ class ProfileScreen(val providedUserId: String? = null) : Screen {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text(stringResource(Res.string.comments), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                             IconButton(onClick = { showComments = false }) {
-                                Text("X", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                                androidx.compose.material3.Icon(imageVector = com.nephclick.eyefield.ui.components.AppIcons.Close, contentDescription = "Close", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(22.dp))
                             }
                         }
                         Spacer(modifier = Modifier.height(8.dp))
